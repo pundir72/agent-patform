@@ -98,6 +98,8 @@ class ConversationState:
     ended: bool = False
     submission_attempts: int = 0
     last_submit_tool: str = ""
+    # FIX #2: Track pending room confirmation
+    pending_room_confirmation: dict | None = None
     repeated_question_count: int = 0
 
     def set_field(self, name: str, value: object) -> None:
@@ -173,10 +175,48 @@ def field_name_for_kb(kb_name: str, record: dict | None = None) -> str | None:
 
 
 def apply_kb_match(state: ConversationState, kb_name: str, record: dict) -> str | None:
+    """
+    Apply a KB match to the conversation state.
+    
+    FIX #2: For room matches, require explicit confirmation before accepting.
+    This prevents incorrect room assignments from STT ambiguities like "12:07" → "S1220".
+    """
     field = field_name_for_kb(kb_name, record)
-    if field:
-        state.set_field(field, record)
+    if not field:
+        return None
+    
+    # FIX #2: Room matches require confirmation
+    if field == "room":
+        # Store for confirmation instead of immediately accepting
+        state.pending_room_confirmation = record
+        state.current_state = "CONFIRMING_ROOM"
+        return field
+    
+    # Other fields (service, salon, etc.) are accepted immediately
+    state.set_field(field, record)
     return field
+
+
+def confirm_room(state: ConversationState, confirmed: bool) -> bool:
+    """
+    FIX #2: Handle room confirmation response.
+    
+    Returns True if room was confirmed and set, False otherwise.
+    """
+    if not state.pending_room_confirmation:
+        return False
+    
+    if confirmed:
+        # User confirmed - accept the room
+        state.set_field("room", state.pending_room_confirmation)
+        state.pending_room_confirmation = None
+        state.current_state = "COLLECTING"
+        return True
+    else:
+        # User rejected - clear pending and ask again
+        state.pending_room_confirmation = None
+        state.current_state = "COLLECTING"
+        return False
 
 
 def normalize_for_policy(text: str) -> str:

@@ -63,26 +63,50 @@ _DIGIT_SPEECH_HI = {
     "5": "पाँच", "6": "छह", "7": "सात", "8": "आठ", "9": "नौ",
 }
 
+# FIX #4: Add Hindi letter pronunciation for room codes
+_LETTER_SPEECH_HI = {
+    "A": "ए", "B": "बी", "C": "सी", "D": "डी", "E": "ई", "F": "एफ",
+    "G": "जी", "H": "एच", "I": "आई", "J": "जे", "K": "के", "L": "एल",
+    "M": "एम", "N": "एन", "O": "ओ", "P": "पी", "Q": "क्यू", "R": "आर",
+    "S": "एस", "T": "टी", "U": "यू", "V": "वी", "W": "डब्ल्यू",
+    "X": "एक्स", "Y": "वाई", "Z": "ज़ेड",
+}
+
 
 def _speakable_code(value: str, language: str = "en") -> str:
-    """Return a TTS-friendly rendering of alphanumeric codes.
+    """
+    Return a TTS-friendly rendering of alphanumeric codes.
+    
+    FIX #4: Now supports Hindi pronunciation for both letters and digits.
 
-    Examples:
+    Examples (English):
       S1207 -> S, one, two, zero, seven
       HDU004 -> H, D, U, zero, zero, four
-      CRIB_LR02 -> C, R, I, B, L, R, zero, two
-      CCU_1307/01 -> C, C, U, one, three, zero, seven, zero, one
+      
+    Examples (Hindi):
+      S1207 -> एस, एक, दो, शून्य, सात
+      HDU004 -> एच, डी, यू, शून्य, शून्य, चार
     """
     raw = str(value or "").strip()
     if not raw or not _CODELIKE_RE.match(raw):
         return raw
-    digit_speech = _DIGIT_SPEECH_HI if str(language or "").startswith("hi") else _DIGIT_SPEECH
+    
+    # FIX: Match both "hi" and "hinglish" for Hindi pronunciation
+    lang_lower = str(language or "").lower()
+    is_hindi = lang_lower.startswith("hi") or "hinglish" in lang_lower
+    digit_speech = _DIGIT_SPEECH_HI if is_hindi else _DIGIT_SPEECH
+    letter_speech = _LETTER_SPEECH_HI if is_hindi else {}
+    
     parts = re.findall(r"[A-Za-z]+|\d+|[_/\-]+", raw)
     spoken: list[str] = []
     for part in parts:
         if part.isalpha():
             if len(part) <= 6 and part.upper() == part:
-                spoken.extend(part.upper())
+                # Spell out acronyms letter by letter
+                if is_hindi:
+                    spoken.extend(letter_speech.get(ch, ch) for ch in part.upper())
+                else:
+                    spoken.extend(part.upper())
             else:
                 spoken.append(part)
         elif part.isdigit():
@@ -95,15 +119,40 @@ def _speakable_code(value: str, language: str = "en") -> str:
     return out or raw
 
 
-def _speech_hints_for_record(record: dict) -> dict:
+def _speech_hints_for_record(record: dict, language: str = "en", require_confirmation: bool = False) -> dict:
+    """
+    Generate speech hints for a KB record.
+    
+    FIX #2: Add confirmation prompt for room numbers.
+    FIX #4: Use language-appropriate pronunciation with consistency enforcement.
+    """
     hints: dict = {}
     if not isinstance(record, dict):
         return hints
+    
     for key, value in record.items():
         if isinstance(value, str):
-            spoken = _speakable_code(value)
+            spoken = _speakable_code(value, language=language)
             if spoken and spoken != value:
                 hints[key] = spoken
+    
+    # FIX #2 & #4: Add confirmation instruction with pronunciation consistency
+    if require_confirmation:
+        if language.startswith("hi"):
+            hints["confirmation_required"] = "कृपया पुष्टि करें - क्या यह सही है?"
+            # FIX #4: Enforce consistent Hindi pronunciation for ALL letters and digits
+            hints["pronunciation_instruction"] = (
+                "IMPORTANT: When speaking room codes in Hindi/Hinglish, use ONLY Hindi pronunciation "
+                "for ALL letters and digits. Do not mix English and Hindi. "
+                "Example: 'S1207' should be 'एस, एक, दो, शून्य, सात' (all Hindi), "
+                "NOT 'S, 1, दो, 0, 7' (mixed). Use the provided speech hints exactly."
+            )
+        else:
+            hints["confirmation_required"] = "Please confirm - is this correct?"
+            hints["pronunciation_instruction"] = (
+                "When speaking room codes, use the provided pronunciation exactly as given in the speech hints."
+            )
+    
     return hints
 
 
@@ -383,57 +432,34 @@ def _set_runtime_field(session, name: str, value: object) -> None:
         logger.debug(f"[RuntimeState] field update failed: {e}")
 
 
-def _locked_language_instruction(session) -> str:
-    """Return a per-turn language guard for the LLM."""
-    preferred = str(getattr(session, "userdata", {}).get("preferred_language") or "").lower()
-    if preferred == "en":
-        return (
-            "SYSTEM LANGUAGE OVERRIDE: Reply in pure English only. "
-            "Do not use Hindi words, Hinglish, or Devanagari script."
-        )
-    if preferred in ("hi", "hinglish"):
-        return (
-            "SYSTEM LANGUAGE OVERRIDE: Reply in natural Hinglish/Hindi using Devanagari for Hindi words. "
-            "Keep salon/service names in English where natural."
-        )
-    return ""
-
-
-def _ensure_language_lock_from_text(session, user_text: str) -> None:
-    """Lock language before the LLM sees a turn, even if transcript events lag."""
+def _update_language_from_current_speech(session, user_text: str) -> None:
+    """
+    Update language preference based on CURRENT user speech only.
+    No locking - always adapt to what the user is speaking right now.
+    
+    FIX #1: Dynamic language matching - bot always responds in the language
+    the user is currently speaking, not locked to a previous preference.
+    """
     try:
         userdata = getattr(session, "userdata", {})
         current = userdata.get("preferred_language", "unknown")
+        
+        # Detect language from current utterance
         turn = analyze_turn(user_text, current_language=current)
-        explicit_switch = any(phrase in str(user_text or "").lower() for phrase in [
-            "english only", "speak in english", "reply in english", "talk in english",
-            "hindi only", "speak in hindi", "reply in hindi", "talk in hindi",
-            "hinglish", "hindi english mix",
-        ])
-        if turn.language in ("en", "hi", "hinglish") and (not userdata.get("language_locked") or explicit_switch):
+        
+        # Always update to match current speech - no locking
+        if turn.language in ("en", "hi", "hinglish"):
             userdata["preferred_language"] = turn.language
             userdata["voice_language_mode"] = turn.language
-            userdata["language_locked"] = True
+            
+            # Update runtime state language
             state = userdata.get("runtime_state")
             if isinstance(state, ConversationState):
                 state.preferred_language = turn.language
+                
+            logger.info(f"[LanguageAdapt] Detected {turn.language} from: {user_text[:50]}...")
     except Exception as e:
-        logger.debug(f"[LanguageLock] pre-turn language lock failed: {e}")
-
-
-def _apply_locked_language_to_message(session, message, user_text: str) -> None:
-    _ensure_language_lock_from_text(session, user_text)
-    instruction = _locked_language_instruction(session)
-    if not instruction:
-        return
-    content = f"{instruction}\nUser said: {user_text}"
-    try:
-        if hasattr(message, "content") and isinstance(message.content, list):
-            message.content = [content]
-        elif hasattr(message, "content"):
-            message.content = content
-    except Exception:
-        pass
+        logger.debug(f"[LanguageAdapt] Language detection failed: {e}")
 
 
 def _update_booking_fields_from_text(session, text: str) -> None:
@@ -1478,7 +1504,13 @@ def make_agent(config: dict, has_kb: bool = False, structured_kb=None) -> Agent:
             if not kb_name or not query:
                 return "Both kb_name and query are required."
 
-            def _recent_user_texts(limit: int = 4) -> list[str]:
+            def _recent_user_texts(limit: int = 4, for_room_codes: bool = False) -> list[str]:
+                """
+                Get recent user utterances.
+                
+                FIX #3: For service matching, only use current turn to prevent context bleeding.
+                For room codes, use multiple turns since STT may fragment them.
+                """
                 texts: list[str] = []
                 try:
                     history = getattr(context.session, "history", None)
@@ -1507,9 +1539,14 @@ def make_agent(config: dict, has_kb: bool = False, structured_kb=None) -> Agent:
                             break
                 except Exception as e:
                     logger.debug(f"[STRUCTURED-KB] Could not read recent user text: {e}")
+                
+                # FIX #3: Only combine turns for room codes (which can be fragmented by STT)
+                # For services, return only current turn to prevent context bleeding
+                if not for_room_codes:
+                    return texts[:1]  # Only current turn for services
+                
                 combined: list[str] = []
-                # Try short rolling windows as well as individual turns. LiveKit
-                # may split a spoken code into several final transcripts:
+                # Try short rolling windows for room codes. LiveKit may split a spoken code:
                 #   "My room number is s" + "1 02:07"
                 # The structured matcher can repair the combined phrase.
                 for size in range(2, min(4, len(texts)) + 1):
@@ -1720,7 +1757,12 @@ def make_agent(config: dict, has_kb: bool = False, structured_kb=None) -> Agent:
                     },
                 }
 
-            recent_texts = _recent_user_texts()
+            # FIX #3: Use different context windows for different KB types
+            # Room codes: use multi-turn (STT may fragment them)
+            # Services: use only current turn (prevent context bleeding)
+            is_room_kb = "room" in kb_name.lower()
+            recent_texts = _recent_user_texts(for_room_codes=is_room_kb)
+            
             if "salon" in kb_name.lower() and any(_is_city_list_query(t) for t in [query] + recent_texts):
                 aggregate = _aggregate_city_list()
                 if aggregate:
@@ -1729,22 +1771,32 @@ def make_agent(config: dict, has_kb: bool = False, structured_kb=None) -> Agent:
                 aggregate = _aggregate_rating_ranking([query] + recent_texts)
                 if aggregate:
                     return json.dumps(aggregate)
+            
+            # FIX #3: For services, only use current query to prevent context bleeding
             if "service" in kb_name.lower():
-                aggregate = _aggregate_service_matches([query] + recent_texts)
+                aggregate = _aggregate_service_matches([query])  # Only current query
                 if aggregate:
                     return json.dumps(aggregate)
 
             # Prefer exact entities found in the caller's latest words. This
             # protects us when the LLM rewrites "patient transfer on wheelchair"
             # into a different but related service such as "wheelchair required".
-            for user_text in recent_texts:
+            # FIX #3: For services, only check current turn
+            search_texts = [query] if "service" in kb_name.lower() else recent_texts
+            
+            # FIX #2 & #4: Get current language for speech hints
+            userdata = getattr(context.session, "userdata", {})
+            current_lang = userdata.get("preferred_language", "en")
+            is_room_kb = "room" in kb_name.lower()
+            
+            for user_text in search_texts:
                 result = _skb_ref.lookup_mentioned_entity(kb_name, user_text)
                 if result:
                     _update_runtime_from_kb_match(context.session, kb_name, result)
                     return json.dumps({
                         "status": "matched",
                         "record": result,
-                        "speech_hints": _speech_hints_for_record(result),
+                        "speech_hints": _speech_hints_for_record(result, language=current_lang, require_confirmation=is_room_kb),
                     })
 
             detailed = _skb_ref.lookup_detailed(kb_name, query)
@@ -1756,7 +1808,7 @@ def make_agent(config: dict, has_kb: bool = False, structured_kb=None) -> Agent:
                     "record": result,
                     "confidence": detailed.get("confidence"),
                     "match_type": detailed.get("match_type"),
-                    "speech_hints": _speech_hints_for_record(result),
+                    "speech_hints": _speech_hints_for_record(result, language=current_lang, require_confirmation=is_room_kb),
                 })
             if isinstance(detailed, dict) and detailed.get("ambiguous"):
                 return json.dumps({
@@ -1930,11 +1982,11 @@ def make_agent(config: dict, has_kb: bool = False, structured_kb=None) -> Agent:
                     return
 
                 if not self._capturing_number:
-                    _apply_locked_language_to_message(self.session, new_message, text)
+                    _update_language_from_current_speech(self.session, text)
                     return
 
                 if not self._phone_capture_enabled:
-                    _apply_locked_language_to_message(self.session, new_message, text)
+                    _update_language_from_current_speech(self.session, text)
                     return
 
                 # Check INFO_REQUEST on ORIGINAL text BEFORE normalization
@@ -1976,7 +2028,7 @@ def make_agent(config: dict, has_kb: bool = False, structured_kb=None) -> Agent:
                     self._digit_acc = ""
                     self._digit_acc_ts = 0.0
                     logger.info(f"[STT-Switch] Info request (pre-norm) → exiting capture mode: {text[:60]!r}")
-                    _apply_locked_language_to_message(self.session, new_message, text)
+                    _update_language_from_current_speech(self.session, text)
                     await switch_stt_for_number_capture(self.session, entering=False,
                         original_language=self._original_language, original_model=self._original_model)
                     return
@@ -2050,10 +2102,8 @@ def make_agent(config: dict, has_kb: bool = False, structured_kb=None) -> Agent:
                     captured_phone = self.session.userdata.get("last_confirmed_phone_number")
                     if captured_phone:
                         _set_runtime_field(self.session, "customer_phone", captured_phone)
-                    language_instruction = _locked_language_instruction(self.session)
+                    _update_language_from_current_speech(self.session, text)
                     phone_confirmed_text = "PHONE_CONFIRMED. Continue with the next booking step."
-                    if language_instruction:
-                        phone_confirmed_text = f"{language_instruction}\n{phone_confirmed_text}"
                     try:
                         if hasattr(new_message, "content") and isinstance(new_message.content, list):
                             new_message.content = [phone_confirmed_text]
@@ -2081,7 +2131,7 @@ def make_agent(config: dict, has_kb: bool = False, structured_kb=None) -> Agent:
                     self._digit_acc = ""
                     self._digit_acc_ts = 0.0
                     logger.info(f"[STT-Switch] Info request (post-norm) → exiting capture mode: {text[:60]!r}")
-                    _apply_locked_language_to_message(self.session, new_message, text)
+                    _update_language_from_current_speech(self.session, text)
                     await switch_stt_for_number_capture(self.session, entering=False,
                         original_language=self._original_language, original_model=self._original_model)
                     return

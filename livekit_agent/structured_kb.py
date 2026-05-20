@@ -629,12 +629,22 @@ def _find_index_mention(text: str, index: dict[str, dict]) -> tuple[str, dict] |
     if not normalized:
         return None
 
+    # FIX: Common stopwords that should never match as service names
+    _STOPWORDS = {
+        "not", "for", "the", "and", "but", "with", "from", "into", "that", "this",
+        "have", "has", "had", "was", "were", "been", "are", "can", "will", "would",
+        "could", "should", "may", "might", "must", "need", "want", "get", "got",
+    }
+
     # Longest first prevents "HDU" from winning when "HDU004" is present.
     for key in sorted(index.keys(), key=lambda k: len(k.replace(" ", "")), reverse=True):
         if key in _BAD_VALUES:
             continue
         compact_key = key.replace(" ", "")
-        if len(compact_key) < 3:
+        
+        # FIX: Skip short keys AND common stopwords to prevent false matches
+        # "not" in "GDA required for patient MRI" should NOT match "Not Met With Patient"
+        if len(compact_key) < 3 or key.lower() in _STOPWORDS:
             continue
         key_words = key.split()
         if required_acronyms and not all(a in key_words for a in required_acronyms):
