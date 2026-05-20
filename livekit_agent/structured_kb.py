@@ -11,6 +11,8 @@ Lookup strategy (in order):
   1. All query variants tried against O(1) index
   2. Regex partial match — O(n) fallback
   3. Word-level fuzzy match — handles partial descriptions
+  4. Semantic similarity (optional, via kb_enhancements.py)
+  5. Intelligent disambiguation (optional, via kb_enhancements.py)
 
 Query variants generated automatically:
   - Exact normalized
@@ -20,8 +22,11 @@ Query variants generated automatically:
   - Token-joined (e.g. "LDR S 1161" → "LDRS1161")
   - Underscore/hyphen variants
 
-NO embeddings. NO vector DB. NO chunking. NO RAG.
-Completely isolated from the semantic KB pipeline.
+Enhanced features (optional):
+  - Semantic matching using embeddings
+  - Context-aware disambiguation
+  - Confidence scoring and fallback strategies
+  - KB data quality validation
 
 Storage layout:
   data/structured_kbs/{agent_id}/{kb_name}.json
@@ -1037,12 +1042,38 @@ class StructuredKBSession:
                 return name
         return None
 
-    def lookup(self, kb_name: str, query: str) -> dict | None:
-        detailed = self.lookup_detailed(kb_name, query)
+    def lookup(self, kb_name: str, query: str, use_enhancements: bool = True, conversation_context: list[str] | None = None, user_language: str = "en") -> dict | None:
+        """
+        Look up a record in the specified KB.
+        
+        Args:
+            kb_name: Name of the KB to search
+            query: Search query
+            use_enhancements: Enable semantic matching and disambiguation (default: True)
+            conversation_context: Recent conversation for context-aware ranking
+            user_language: User's preferred language for ranking
+        
+        Returns:
+            Matched record or None
+        """
+        detailed = self.lookup_detailed(kb_name, query, use_enhancements, conversation_context, user_language)
         record = detailed.get("record") if isinstance(detailed, dict) else None
         return record if isinstance(record, dict) else None
 
-    def lookup_detailed(self, kb_name: str, query: str) -> dict:
+    def lookup_detailed(self, kb_name: str, query: str, use_enhancements: bool = True, conversation_context: list[str] | None = None, user_language: str = "en") -> dict:
+        """
+        Look up a record with detailed metadata including confidence and disambiguation.
+        
+        Args:
+            kb_name: Name of the KB to search
+            query: Search query
+            use_enhancements: Enable semantic matching and disambiguation (default: True)
+            conversation_context: Recent conversation for context-aware ranking
+            user_language: User's preferred language for ranking
+        
+        Returns:
+            Dict with record, confidence, match_type, and disambiguation info
+        """
         resolved = self._resolve_kb_name(kb_name)
         if not resolved:
             logger.info(f"[STRUCTURED-KB] KB '{kb_name}' not found for agent={self.agent_id} (available: {list(self._kbs.keys())})")
@@ -1051,8 +1082,52 @@ class StructuredKBSession:
             return detailed
         if resolved != kb_name:
             logger.info(f"[STRUCTURED-KB] KB name resolved: '{kb_name}' → '{resolved}'")
+        
         kb = self._kbs[resolved]
-        detailed = structured_lookup_detailed(query, kb["records"], kb["index"], kb.get("schema"))
+        
+        # Try enhanced lookup if enabled and available
+        if use_enhancements:
+            try:
+                from kb_enhancements import enhanced_lookup
+                
+                # Wrap structured_lookup for enhanced_lookup
+                def exact_match_wrapper(q, recs, schema=None, include_metadata=False):
+                    return structured_lookup(q, recs, kb["index"], schema, include_metadata)
+                
+                result = enhanced_lookup(
+                    query=query,
+                    records=kb["records"],
+                    exact_match_fn=exact_match_wrapper,
+                    schema=kb.get("schema"),
+                    conversation_context=conversation_context,
+                    user_language=user_language,
+                    enable_semantic=True
+                )
+                
+                # Convert MatchResult to dict format
+                detailed = {
+                    "record": result.record,
+                    "confidence": result.confidence,
+                    "match_type": result.match_type,
+                    "ambiguous": result.ambiguous,
+                    "candidates": result.candidates,
+                    "needs_clarification": result.needs_clarification,
+                    "clarification_question": result.clarification_question,
+                    "clarification_options": result.clarification_options,
+                }
+                
+                logger.info(f"[STRUCTURED-KB] Enhanced lookup: {result.explanation}")
+                
+            except ImportError:
+                logger.debug("[STRUCTURED-KB] kb_enhancements not available, using standard lookup")
+                detailed = structured_lookup_detailed(query, kb["records"], kb["index"], kb.get("schema"))
+            except Exception as e:
+                logger.warning(f"[STRUCTURED-KB] Enhanced lookup failed: {e}, falling back to standard")
+                detailed = structured_lookup_detailed(query, kb["records"], kb["index"], kb.get("schema"))
+        else:
+            # Standard lookup
+            detailed = structured_lookup_detailed(query, kb["records"], kb["index"], kb.get("schema"))
+        
         self._record_lookup_event(resolved, query, detailed)
         return detailed
 

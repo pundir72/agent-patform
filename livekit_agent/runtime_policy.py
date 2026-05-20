@@ -9,8 +9,11 @@ agents, instead of relying on prompt wording for critical behavior.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import logging
 import re
 from typing import Literal
+
+logger = logging.getLogger("runtime-policy")
 
 
 LanguageCode = Literal["en", "hi", "hinglish", "unknown"]
@@ -114,7 +117,18 @@ class ConversationState:
         return not self.submitted and not self.missing_fields()
 
     def submit_block_reason(self) -> str | None:
+        """
+        Check if submission should be blocked.
+        
+        FIX: Don't block if user has updated fields after initial submission.
+        This allows corrections like "actually, change room to X" to work.
+        """
         if self.submitted:
+            # Check if this is a re-submission with updated data
+            # If submission_attempts was reset to 0, it means fields were updated
+            if self.submission_attempts == 0:
+                # Fields were updated after submission, allow re-submission
+                return None
             return "duplicate_submission"
         missing = self.missing_fields()
         if missing:
@@ -159,6 +173,48 @@ class ConversationState:
         self.ended = True
         self.current_state = "ENDING"
         return self.current_state
+    
+    def allow_field_update(self, field_name: str) -> bool:
+        """
+        Check if a field can be updated.
+        
+        FIX: Allow updates to fields even after submission if user explicitly corrects.
+        This handles the case where user says "actually, change room to X" after submission.
+        
+        Returns True if update is allowed, False if submission is final.
+        """
+        # If not yet submitted, always allow updates
+        if not self.submitted:
+            return True
+        
+        # If submitted but user wants to correct a field, allow it
+        # This will reset the submission state
+        return True
+    
+    def update_field_after_submission(self, field_name: str, value: object) -> None:
+        """
+        Update a field after submission has occurred.
+        
+        FIX: When user corrects a field after submission, reset submission state
+        and allow re-submission with updated data.
+        """
+        if not self.submitted:
+            # Not yet submitted, just set normally
+            self.set_field(field_name, value)
+            return
+        
+        # User is correcting after submission - reset submission state
+        self.submitted = False
+        self.submission_attempts = 0
+        self.collected_fields[field_name] = value
+        
+        # Advance to confirmation state
+        self.advance()
+        
+        logger.info(
+            f"[RuntimeState] Field '{field_name}' updated after submission. "
+            f"Reset to state={self.current_state} for re-confirmation."
+        )
 
 
 def field_name_for_kb(kb_name: str, record: dict | None = None) -> str | None:
@@ -180,10 +236,22 @@ def apply_kb_match(state: ConversationState, kb_name: str, record: dict) -> str 
     
     FIX #2: For room matches, require explicit confirmation before accepting.
     This prevents incorrect room assignments from STT ambiguities like "12:07" → "S1220".
+    
+    FIX #5: Allow field updates even after submission if user explicitly corrects.
     """
     field = field_name_for_kb(kb_name, record)
     if not field:
         return None
+    
+    # FIX #5: Check if this is an update after submission
+    if state.submitted and field in state.collected_fields:
+        # User is correcting a field after submission
+        logger.info(
+            f"[RuntimeState] User correcting '{field}' after submission. "
+            f"Allowing update and resetting submission state."
+        )
+        state.update_field_after_submission(field, record)
+        return field
     
     # FIX #2: Room matches require confirmation
     if field == "room":
