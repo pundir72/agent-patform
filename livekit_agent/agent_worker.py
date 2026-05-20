@@ -902,11 +902,13 @@ async def _drain_audio_and_disconnect(session, room, label: str = "EndCall",
 
     # Wait for final TTS before deleting the LiveKit room. Deleting the room
     # sends SIP BYE immediately, so skipping this cuts off "thank you/goodbye".
+    # OPTIMIZED: Reduced wait time to 2 seconds total for faster call ending
     should_wait_for_final_audio = label in ("EndCall", "FarewellAuto", "SilenceFarewell")
     if should_wait_for_final_audio or label not in ("SilenceHangup",):
         try:
             saw_active_state = False
-            for _ in range(40):
+            # Reduced from 40 iterations (8s) to 8 iterations (1.6s)
+            for _ in range(8):
                 await asyncio.sleep(0.2)
                 state = getattr(session, "agent_state", None) if session else None
                 if state is None:
@@ -918,9 +920,8 @@ async def _drain_audio_and_disconnect(session, room, label: str = "EndCall",
                 if saw_active_state:
                     break
 
-            # Extra grace covers the common case where the tool call is emitted
-            # just before TTS playback state flips to "speaking".
-            await asyncio.sleep(1.8 if should_wait_for_final_audio else 0.7)
+            # Reduced grace period from 1.8s to 0.4s for faster disconnect (total ~2s)
+            await asyncio.sleep(0.4 if should_wait_for_final_audio else 0.3)
         except Exception as e:
             logger.warning(f"[{label}] drain wait failed: {e}")
 
@@ -1329,9 +1330,8 @@ def make_llm(provider: str, model: str, temperature: float = 0.7, max_tokens: in
         except ValueError: api_key = os.getenv("OPENROUTER_API_KEY", "")
         or_model = model or "openai/gpt-4o-mini"
         return openai.LLM.with_openrouter(model=or_model, api_key=api_key, temperature=temperature)
-    kwargs = {"model": model, "temperature": temperature}
-    if max_tokens: kwargs["max_tokens"] = max_tokens
-    return openai.LLM(**kwargs)
+    # OpenAI LLM doesn't accept max_tokens at initialization - only model and temperature
+    return openai.LLM(model=model, temperature=temperature)
 
 
 def _resolve_elevenlabs_voice_id(voice_hint: str | None) -> str:
@@ -1595,6 +1595,7 @@ def make_agent(config: dict, has_kb: bool = False, structured_kb=None) -> Agent:
                 return any(word in normalized for word in rating_words)
 
             def _aggregate_rating_ranking(texts: list[str]) -> dict | None:
+                """BUG FIX #2: Enhanced rating extraction and explicit inclusion in response"""
                 records = _skb_ref.get_all(kb_name)
                 if not records:
                     return None
@@ -1619,16 +1620,32 @@ def make_agent(config: dict, has_kb: bool = False, structured_kb=None) -> Agent:
                     ranked = filtered
 
                 ranked.sort(key=lambda item: item[0], reverse=True)
+                
+                # BUG FIX #2: Explicitly include rating in response text
+                top_records = ranked[:5]
+                top_rating = top_records[0][0] if top_records else None
+                
+                # Build explicit rating summary for LLM
+                rating_summary = ""
+                if top_rating:
+                    rating_summary = f"Top rating: {top_rating:.1f}/5. "
+                    if len(top_records) > 1:
+                        rating_summary += f"Found {len(top_records)} options with ratings. "
+                
                 return {
                     "status": "aggregate",
                     "aggregate_type": "rating_ranking",
                     "kb_name": kb_name,
-                    "count": len(ranked[:5]),
-                    "records": [record for _, record in ranked[:5]],
+                    "count": len(top_records),
+                    "records": [record for _, record in top_records],
+                    "top_rating": top_rating,  # Explicit rating field
+                    "rating_summary": rating_summary,  # Human-readable summary
                     "speech_hints": {
                         "instruction": (
+                            f"{rating_summary}"
                             "Answer from these records only. Mention the highest-rated option first "
-                            "with its rating, city/locality if present, and ask if the caller wants to use it."
+                            "with its rating, city/locality if present, and ask if the caller wants to use it. "
+                            "The rating field is available in every record - use it."
                         )
                     },
                 }
@@ -1964,12 +1981,17 @@ def make_agent(config: dict, has_kb: bool = False, structured_kb=None) -> Agent:
                         original_language=self._original_language, original_model=self._original_model)
                     return
 
+                # BUG FIX #4: Ensure phone number normalization is always applied
                 # Normalize FIRST — expand double/triple, fix time-format artifacts.
                 try:
                     from ivr_bridge import normalize_stt_phone_text
                     text = normalize_stt_phone_text(text)
-                except Exception:
-                    pass  # fallback: use raw text
+                    logger.debug(f"[PhoneNormalize] Applied normalization: {original_text_lower[:40]} → {text[:40]}")
+                except Exception as e:
+                    logger.warning(f"[PhoneNormalize] Normalization failed: {e} - using raw text")
+                    # Fallback: basic double/triple expansion if import fails
+                    text = re.sub(r'\b(double|dbl)\s+(\d)', lambda m: m.group(2) * 2, text, flags=re.IGNORECASE)
+                    text = re.sub(r'\b(triple|treble)\s+(\d)', lambda m: m.group(2) * 3, text, flags=re.IGNORECASE)
 
                 digit_str = "".join(c for c in text if c.isdigit())
                 digit_count = len(digit_str)
@@ -2605,45 +2627,74 @@ async def my_agent(ctx: agents.JobContext):
                 current_language = session.userdata.get("preferred_language", "unknown")
                 runtime_turn = analyze_turn(text_for_flags, current_language=current_language)
                 
-                # Language lock mechanism: only update language preference if:
-                # Dynamic language adaptation - match user's language on EVERY turn
+                # BUG FIX #3: Language lock enforcement at infrastructure level
+                # Check if language lock is enabled (default: True for production stability)
+                language_lock_enabled = config.get("language_lock_enabled", True)
+                
+                # Detect explicit language switch requests
                 explicit_switch = any(phrase in text_for_flags.lower() for phrase in [
                     "english only", "speak in english", "reply in english", "talk in english",
                     "hindi only", "speak in hindi", "reply in hindi", "talk in hindi",
-                    "hinglish", "hindi english mix"
+                    "hinglish", "hindi english mix", "english mein bolo", "hindi mein bolo"
                 ])
                 
-                if runtime_turn.language in ("en", "hi", "hinglish"):
-                    # ALWAYS update language to match current user input
-                    prev_lang = session.userdata.get("preferred_language", "unknown")
-                    
-                    # Only log if language actually changed
-                    if prev_lang != runtime_turn.language:
-                        if explicit_switch:
-                            logger.info(f"[LanguageAdapt] Explicit switch: {prev_lang} → '{runtime_turn.language}'")
-                        else:
-                            logger.info(f"[LanguageAdapt] User switched language: {prev_lang} → '{runtime_turn.language}'")
-                    
-                    # Update language for THIS turn
+                # Initialize language on first turn if not set
+                if current_language == "unknown" and runtime_turn.language in ("en", "hi", "hinglish"):
                     session.userdata["preferred_language"] = runtime_turn.language
                     session.userdata["voice_language_mode"] = runtime_turn.language
+                    session.userdata["language_locked"] = True
+                    logger.info(f"[LanguageLock] Initial language set: '{runtime_turn.language}' (locked={language_lock_enabled})")
+                    current_language = runtime_turn.language
+                
+                # Only allow language changes on explicit request when lock is enabled
+                if runtime_turn.language in ("en", "hi", "hinglish"):
+                    prev_lang = session.userdata.get("preferred_language", "unknown")
                     
-                    runtime_state = session.userdata.get("runtime_state")
-                    if isinstance(runtime_state, ConversationState):
-                        runtime_state.preferred_language = runtime_turn.language
+                    # Determine if we should update language
+                    should_update = False
+                    if explicit_switch:
+                        # Always honor explicit language switch requests
+                        should_update = True
+                        session.userdata["language_locked"] = True
+                        logger.info(f"[LanguageLock] Explicit switch: {prev_lang} → '{runtime_turn.language}'")
+                    elif not language_lock_enabled:
+                        # If lock disabled, adapt to user's language dynamically
+                        should_update = True
+                        if prev_lang != runtime_turn.language:
+                            logger.info(f"[LanguageAdapt] Dynamic adaptation: {prev_lang} → '{runtime_turn.language}'")
+                    elif not session.userdata.get("language_locked", False):
+                        # Lock not yet established, allow natural detection
+                        should_update = True
+                        if prev_lang != runtime_turn.language:
+                            logger.info(f"[LanguageAdapt] Pre-lock detection: {prev_lang} → '{runtime_turn.language}'")
+                    else:
+                        # Language is locked, ignore automatic switches
+                        if prev_lang != runtime_turn.language:
+                            logger.info(f"[LanguageLock] Ignoring auto-switch: keeping '{prev_lang}' (detected '{runtime_turn.language}')")
+                        # Keep the locked language
+                        runtime_turn.language = prev_lang
                     
-                    # Set language instruction prefix based on CURRENT language
-                    if runtime_turn.language == "en":
-                        lang_prefix = "[RESPOND IN PURE ENGLISH ONLY - NO HINDI/DEVANAGARI]"
-                    elif runtime_turn.language == "hi":
-                        lang_prefix = "[RESPOND IN PURE HINDI WITH DEVANAGARI SCRIPT]"
-                    elif runtime_turn.language == "hinglish":
+                    if should_update:
+                        session.userdata["preferred_language"] = runtime_turn.language
+                        session.userdata["voice_language_mode"] = runtime_turn.language
+                        
+                        runtime_state = session.userdata.get("runtime_state")
+                        if isinstance(runtime_state, ConversationState):
+                            runtime_state.preferred_language = runtime_turn.language
+                    
+                    # Set language instruction prefix based on LOCKED language
+                    active_lang = session.userdata.get("preferred_language", runtime_turn.language)
+                    if active_lang == "en":
+                        lang_prefix = "[RESPOND IN PURE ENGLISH ONLY - NO HINDI/DEVANAGARI/HINGLISH]"
+                    elif active_lang == "hi":
+                        lang_prefix = "[RESPOND IN PURE HINDI WITH DEVANAGARI SCRIPT - NO ENGLISH]"
+                    elif active_lang == "hinglish":
                         lang_prefix = "[RESPOND IN HINGLISH - HINDI-ENGLISH MIX WITH DEVANAGARI]"
                     else:
                         lang_prefix = ""
                     
                     session.userdata["language_instruction_prefix"] = lang_prefix
-                    logger.info(f"[LanguageAdapt] Language for this turn: '{runtime_turn.language}'")
+                    logger.info(f"[LanguageLock] Active language: '{active_lang}' (locked={session.userdata.get('language_locked', False)})")
                 session.userdata["last_runtime_turn"] = {
                     "normalized_text": runtime_turn.normalized_text,
                     "language": runtime_turn.language,
@@ -2671,16 +2722,32 @@ async def my_agent(ctx: agents.JobContext):
                 silence_state["agent_thinking"] = True  # LLM is now processing
                 silence_state["thinking_since"] = _mono_time()
                 silence_state["reengage_count"] = 0     # user responded — reset counter
+                
+                # BUG FIX #1: Enhanced farewell detection and mutual goodbye handling
                 ft = farewell_state.get("task")
                 if ft and not ft.done():
                     ft.cancel()
                     logger.info("[FarewellAuto] User spoke after farewell — cancelled auto end_call")
-                if runtime_turn.intent == "end_call" and not session.userdata.get("_teardown_started"):
-                    logger.info(f"[UserEndCall] Explicit user hangup request: {ev.transcript[:80]!r}")
-                    asyncio.create_task(_drain_audio_and_disconnect(
-                        session, ctx.room, label="UserEndCall",
-                        session_closed_event=session_closed,
-                    ))
+                
+                # Check for mutual farewell (both agent and user said goodbye)
+                agent_said_farewell = _last_assistant_is_farewell(transcript_log)
+                user_said_farewell = runtime_turn.intent == "end_call"
+                
+                if user_said_farewell:
+                    if agent_said_farewell:
+                        # Mutual farewell detected - end call immediately
+                        logger.info(f"[MutualFarewell] Both said goodbye - ending call: {ev.transcript[:80]!r}")
+                        if not session.userdata.get("_teardown_started"):
+                            asyncio.create_task(_drain_audio_and_disconnect(
+                                session, ctx.room, label="MutualFarewell",
+                                session_closed_event=session_closed,
+                            ))
+                    else:
+                        # User said goodbye first - mark it and let agent respond
+                        logger.info(f"[UserFarewell] User initiated goodbye: {ev.transcript[:80]!r}")
+                        session.userdata["user_said_goodbye"] = True
+                        session.userdata["user_goodbye_time"] = _mono_time()
+                        # Don't disconnect yet - let agent say goodbye first
                 _agent_ref = session.userdata.get("agent_instance")
                 if (
                     _agent_ref is not None
@@ -2773,19 +2840,61 @@ async def my_agent(ctx: agents.JobContext):
                                 original_language=_agent_ref._original_language,
                                 original_model=_agent_ref._original_model))
 
+                    # BUG FIX #1 & #5: Enhanced farewell handling with mutual goodbye detection
                     if text and _is_hard_farewell(text):
                         prev = farewell_state.get("task")
                         if prev and not prev.done(): prev.cancel()
-                        logger.info(f"[FarewellAuto] Hard farewell detected: {text[:80]!r} — scheduling auto end_call")
-
-                        async def _farewell_and_cleanup():
-                            await _drain_audio_and_disconnect(session, ctx.room, label="FarewellAuto",
-                                                              session_closed_event=session_closed)
-                            t = silence_task_holder.get("task")
-                            if t and not t.done(): t.cancel()
-                            session_closed.set()
-
-                        farewell_state["task"] = asyncio.create_task(_farewell_and_cleanup())
+                        
+                        # Check if user already said goodbye
+                        user_said_goodbye = session.userdata.get("user_said_goodbye", False)
+                        user_goodbye_time = session.userdata.get("user_goodbye_time", 0.0)
+                        time_since_user_goodbye = _mono_time() - user_goodbye_time if user_goodbye_time > 0 else 999
+                        
+                        if user_said_goodbye and time_since_user_goodbye < 30.0:
+                            # Mutual farewell - both said goodbye within 30 seconds
+                            logger.info(f"[MutualFarewell] Agent responded to user goodbye: {text[:80]!r} — ending call")
+                            
+                            async def _mutual_farewell_cleanup():
+                                # Give agent time to finish speaking (2 seconds)
+                                await asyncio.sleep(2.0)
+                                await _drain_audio_and_disconnect(session, ctx.room, label="MutualFarewell",
+                                                                  session_closed_event=session_closed)
+                                t = silence_task_holder.get("task")
+                                if t and not t.done(): t.cancel()
+                                session_closed.set()
+                            
+                            farewell_state["task"] = asyncio.create_task(_mutual_farewell_cleanup())
+                        else:
+                            # Agent said goodbye first - wait for user response or timeout
+                            logger.info(f"[FarewellAuto] Agent farewell detected: {text[:80]!r} — waiting for user response")
+                            session.userdata["agent_said_goodbye"] = True
+                            session.userdata["agent_goodbye_time"] = _mono_time()
+                            
+                            async def _farewell_timeout():
+                                # Wait 8 seconds for user to respond
+                                await asyncio.sleep(8.0)
+                                # Check if user responded with goodbye
+                                if not session.userdata.get("user_said_goodbye", False):
+                                    logger.info("[FarewellAuto] No user response after agent goodbye — ending call")
+                                    await _drain_audio_and_disconnect(session, ctx.room, label="FarewellTimeout",
+                                                                      session_closed_event=session_closed)
+                                    t = silence_task_holder.get("task")
+                                    if t and not t.done(): t.cancel()
+                                    session_closed.set()
+                            
+                            farewell_state["task"] = asyncio.create_task(_farewell_timeout())
+                    
+                    # BUG FIX #5: Post-confirmation state transition
+                    # Detect confirmation completion and provide clear next steps
+                    if text:
+                        confirmation_complete = session.userdata.get("phone_confirmation_complete", False)
+                        if confirmation_complete:
+                            # Clear the flag and ensure smooth transition
+                            session.userdata.pop("phone_confirmation_complete", None)
+                            logger.info("[PostConfirmation] Phone confirmation complete — continuing flow")
+                            # Reset silence timer to give agent time to continue
+                            silence_state["last_input"] = _mono_time()
+                            silence_state["engaged"] = False
         except Exception as e:
             logger.error(f"[Transcript] Conversation item error: {e}")
 
