@@ -1,0 +1,152 @@
+/* ── Hireagent Unified Theme System ── */
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+
+/* ── Light Theme (default) ── */
+:root {
+    --bg: #f8f9fb;
+    --bg2: #ffffff;
+    --bg3: #f0f1f5;
+    --border: #e2e4ea;
+    --border-strong: #cdd0d9;
+    --text: #3a3f4b;
+    --text2: #6b7280;
+    --text3: #9ca3af;
+    --primary: #6366f1;
+    --primary-hover: #4f46e5;
+    --primary-light: rgba(99,102,241,0.08);
+    --primary-glow: rgba(99,102,241,0.15);
+    --green: #10b981;
+    --green-light: rgba(16,185,129,0.1);
+    --green-bg: #ecfdf5;
+    --red: #ef4444;
+    --red-light: rgba(239,68,68,0.1);
+    --red-bg: #fef2f2;
+    --yellow: #f59e0b;
+    --yellow-light: rgba(245,158,11,0.1);
+    --yellow-bg: #fffbeb;
+    --blue: #3b82f6;
+    --blue-light: rgba(59,130,246,0.1);
+    --blue-hover: #2563eb;
+    --purple: #8b5cf6;
+    --purple-light: rgba(139,92,246,0.1);
+    --orange: #f97316;
+    --orange-light: rgba(249,115,22,0.1);
+    --cyan: #06b6d4;
+    --teal: #14b8a6;
+    --shadow-sm: 0 1px 3px rgba(0,0,0,0.04), 0 1px 2px rgba(0,0,0,0.02);
+    --shadow: 0 4px 12px rgba(0,0,0,0.06), 0 2px 4px rgba(0,0,0,0.03);
+    --shadow-lg: 0 10px 30px rgba(0,0,0,0.08), 0 4px 12px rgba(0,0,0,0.04);
+    --radius-sm: 8px;
+    --radius: 12px;
+    --radius-lg: 16px;
+    --radius-xl: 20px;
+    --chart-grid: #e2e4ea;
+    --chart-text: #9ca3af;
+    --chart-label: #3a3f4b;
+    --overlay: rgba(0,0,0,0.3);
+    --scrollbar-track: #f0f1f5;
+    --scrollbar-thumb: #cdd0d9;
+}
+
+/* ── Dark Theme ── */
+[data-theme="dark"] {
+    --bg: #0f1117;
+    --bg2: #1a1d27;
+    --bg3: #242734;
+    --border: #2e3244;
+    --border-strong: #3d4259;
+    --text: #e2e4ea;
+    --text2: #8890a0;
+    --text3: #5c6370;
+    --primary: #818cf8;
+    --primary-hover: #6366f1;
+    --primary-light: rgba(129,140,248,0.12);
+    --primary-glow: rgba(129,140,248,0.2);
+    --green: #34d399;
+    --green-light: rgba(52,211,153,0.12);
+    --green-bg: rgba(52,211,153,0.08);
+    --red: #f87171;
+    --red-light: rgba(248,113,113,0.12);
+    --red-bg: rgba(248,113,113,0.08);
+    --yellow: #fbbf24;
+    --yellow-light: rgba(251,191,36,0.12);
+    --yellow-bg: rgba(251,191,36,0.08);
+    --blue: #60a5fa;
+    --blue-light: rgba(96,165,250,0.12);
+    --blue-hover: #3b82f6;
+    --purple: #a78bfa;
+    --purple-light: rgba(167,139,250,0.12);
+    --orange: #fb923c;
+    --orange-light: rgba(251,146,60,0.12);
+    --cyan: #22d3ee;
+    --teal: #2dd4bf;
+    --shadow-sm: 0 1px 3px rgba(0,0,0,0.2);
+    --shadow: 0 4px 12px rgba(0,0,0,0.3);
+    --shadow-lg: 0 10px 30px rgba(0,0,0,0.4);
+    --chart-grid: #2e3244;
+    --chart-text: #5c6370;
+    --chart-label: #e2e4ea;
+    --overlay: rgba(0,0,0,0.6);
+    --scrollbar-track: #1a1d27;
+    --scrollbar-thumb: #3d4259;
+}
+
+/* ── Smooth theme transition ── */
+html.theme-transition,
+html.theme-transition *,
+html.theme-transition *::before,
+html.theme-transition *::after {
+    transition: background-color 0.25s ease, color 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease !important;
+}
+
+/* ── Base resets ── */
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+}
+
+/* ── Scrollbar styling ── */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: var(--scrollbar-track); }
+::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: var(--border-strong); }
+
+/* ── Theme toggle button ── */
+.theme-toggle {
+    position: fixed;
+    top: 14px;
+    right: 20px;
+    z-index: 9999;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    border: 1.5px solid var(--border);
+    background: var(--bg2);
+    color: var(--text2);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 18px;
+    box-shadow: var(--shadow-sm);
+    transition: all 0.2s ease;
+}
+.theme-toggle:hover {
+    border-color: var(--primary);
+    color: var(--primary);
+    box-shadow: var(--shadow);
+    transform: scale(1.05);
+}
+.theme-toggle svg {
+    width: 20px;
+    height: 20px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}

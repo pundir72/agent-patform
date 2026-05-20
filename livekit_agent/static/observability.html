@@ -1,0 +1,600 @@
+<!DOCTYPE html>
+<html class="dark" lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hireagent - LLM Observability</title>
+    <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet">
+    <script src="/static/theme.js"></script>
+    <script>
+        tailwind.config = {
+            darkMode: "class",
+            theme: {
+                extend: {
+                    colors: {
+                        primary: "#6366f1",
+                        "background-light": "#f6f6f8",
+                        "background-dark": "#0f1117",
+                        "surface-dark": "#161b22",
+                        "border-dark": "#2a3142"
+                    },
+                    fontFamily: {
+                        display: ["Inter", "sans-serif"],
+                    },
+                },
+            },
+        };
+    </script>
+    <style>
+        :root {
+            --primary: #6366f1;
+            --green: #10b981;
+            --red: #ef4444;
+            --yellow: #f59e0b;
+            --bg3: #f1f5f9;
+            --text2: #64748b;
+            --text3: #94a3b8;
+            --chart-grid: #e2e8f0;
+            --chart-text: #94a3b8;
+            --chart-label: #0f172a;
+        }
+
+        .dark {
+            --bg3: #1e293b;
+            --text2: #94a3b8;
+            --text3: #64748b;
+            --chart-grid: #263040;
+            --chart-text: #94a3b8;
+            --chart-label: #e2e8f0;
+        }
+
+        body { font-family: "Inter", sans-serif; }
+
+        .badge {
+            display: inline-flex;
+            align-items: center;
+            padding: 2px 8px;
+            border-radius: 999px;
+            font-size: 11px;
+            font-weight: 600;
+        }
+
+        .badge-success { background: rgba(16, 185, 129, 0.16); color: #10b981; }
+        .badge-error { background: rgba(239, 68, 68, 0.16); color: #ef4444; }
+
+        .halluc-bar {
+            height: 8px;
+            width: 80px;
+            background: rgba(148, 163, 184, 0.18);
+            border-radius: 999px;
+            overflow: hidden;
+            display: inline-block;
+            margin-right: 6px;
+            vertical-align: middle;
+        }
+
+        .halluc-bar-fill {
+            height: 100%;
+            border-radius: 999px;
+            transition: width 0.2s ease;
+        }
+
+        .modal-overlay {
+            position: fixed;
+            inset: 0;
+            background: rgba(2, 6, 23, 0.6);
+            backdrop-filter: blur(4px);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            z-index: 60;
+        }
+
+        .modal-overlay.hidden { display: none; }
+
+        .modal {
+            width: min(860px, 94vw);
+            max-height: 88vh;
+            overflow: hidden;
+            border-radius: 16px;
+            border: 1px solid rgb(51 65 85 / 0.6);
+            background: rgb(15 23 42 / 0.98);
+            color: #e2e8f0;
+            box-shadow: 0 20px 45px rgba(2, 6, 23, 0.55);
+        }
+
+        .modal-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 16px 20px;
+            border-bottom: 1px solid rgb(51 65 85 / 0.7);
+        }
+
+        .modal-close {
+            border: 0;
+            background: transparent;
+            color: #94a3b8;
+            font-size: 22px;
+            cursor: pointer;
+        }
+
+        .modal-body {
+            padding: 18px 20px;
+            max-height: calc(88vh - 70px);
+            overflow: auto;
+        }
+
+        .detail-row { margin-bottom: 12px; }
+        .detail-row .dl {
+            font-size: 11px;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            color: #94a3b8;
+            margin-bottom: 4px;
+            font-weight: 600;
+        }
+        .detail-row .dv { font-size: 13px; }
+        .detail-row pre {
+            background: rgba(30, 41, 59, 0.7);
+            border: 1px solid rgba(71, 85, 105, 0.45);
+            border-radius: 10px;
+            padding: 10px 12px;
+            white-space: pre-wrap;
+            word-break: break-word;
+        }
+
+        ::-webkit-scrollbar { width: 8px; height: 8px; }
+        ::-webkit-scrollbar-thumb { background: #334155; border-radius: 999px; }
+    </style>
+</head>
+<body class="bg-background-light dark:bg-background-dark text-slate-900 dark:text-slate-100 antialiased overflow-hidden">
+<div class="flex h-screen w-full">
+    <aside class="w-64 h-full border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0d111a] shrink-0 hidden lg:flex lg:flex-col">
+        <div class="h-16 flex items-center gap-3 px-6 border-b border-slate-200 dark:border-slate-800">
+            <div class="bg-primary/20 p-1.5 rounded-lg">
+                <span class="material-symbols-outlined text-primary text-2xl">graphic_eq</span>
+            </div>
+            <div>
+                <h1 class="text-base font-bold leading-none">Hireagent</h1>
+                <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Admin Console</p>
+            </div>
+        </div>
+        <nav class="flex-1 overflow-y-auto py-6 px-3 space-y-1">
+            <a href="/dashboard" class="flex items-center gap-3 px-3 py-2.5 rounded-lg text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800">
+                <span class="material-symbols-outlined text-xl">dashboard</span><span class="text-sm">Dashboard</span>
+            </a>
+            <a href="/customers" class="flex items-center gap-3 px-3 py-2.5 rounded-lg text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800">
+                <span class="material-symbols-outlined text-xl">group</span><span class="text-sm">Customers</span>
+            </a>
+            <a href="/observability" class="flex items-center gap-3 px-3 py-2.5 rounded-lg bg-primary/10 text-primary">
+                <span class="material-symbols-outlined text-xl">monitoring</span><span class="text-sm font-medium">Observability</span>
+            </a>
+            <a href="/analysis" class="flex items-center gap-3 px-3 py-2.5 rounded-lg text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800">
+                <span class="material-symbols-outlined text-xl">analytics</span><span class="text-sm">Analysis</span>
+            </a>
+        </nav>
+    </aside>
+
+    <main class="flex-1 min-w-0 flex flex-col overflow-hidden">
+        <header class="h-16 shrink-0 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between px-4 md:px-6 bg-white/80 dark:bg-[#0f1117]/80 backdrop-blur">
+            <div>
+                <h2 class="text-lg font-bold">LLM Observability</h2>
+                <p class="text-xs text-slate-500 dark:text-slate-400">Trace latency, quality, token usage and model reliability</p>
+            </div>
+            <div class="flex items-center gap-2">
+                <button class="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-sm hover:bg-slate-100 dark:hover:bg-slate-800" onclick="clearObservations()">
+                    <span class="material-symbols-outlined text-base">delete</span>
+                    Clear
+                </button>
+                <button class="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-primary hover:bg-indigo-500 text-white text-sm" onclick="refreshAll()">
+                    <span class="material-symbols-outlined text-base">refresh</span>
+                    Refresh
+                </button>
+            </div>
+        </header>
+
+        <section class="flex-1 overflow-y-auto p-4 md:p-6 space-y-4 md:space-y-5">
+            <div class="bg-white dark:bg-surface-dark/70 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+                <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
+                    <label class="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 self-center">Agent</label>
+                    <select id="agentFilter" class="md:col-span-1 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-2 text-sm"><option value="">All Agents</option></select>
+                    <label class="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 self-center">Status</label>
+                    <select id="statusFilter" class="md:col-span-1 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-2 text-sm">
+                        <option value="">All</option>
+                        <option value="success">Success</option>
+                        <option value="error">Error</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-6 gap-3" id="statsGrid">
+                <div class="bg-white dark:bg-surface-dark/70 border border-slate-200 dark:border-slate-800 rounded-xl p-4"><p class="text-[11px] uppercase tracking-wide text-slate-500">Total Calls</p><p id="statTotal" class="text-2xl font-bold mt-1">-</p></div>
+                <div class="bg-white dark:bg-surface-dark/70 border border-slate-200 dark:border-slate-800 rounded-xl p-4"><p class="text-[11px] uppercase tracking-wide text-slate-500">Success Rate</p><p id="statSuccess" class="text-2xl font-bold text-emerald-500 mt-1">-</p><p id="statSuccessSub" class="text-xs text-slate-500 mt-1"></p></div>
+                <div class="bg-white dark:bg-surface-dark/70 border border-slate-200 dark:border-slate-800 rounded-xl p-4"><p class="text-[11px] uppercase tracking-wide text-slate-500">Avg Latency</p><p id="statLatency" class="text-2xl font-bold text-blue-500 mt-1">-</p><p id="statLatencySub" class="text-xs text-slate-500 mt-1"></p></div>
+                <div class="bg-white dark:bg-surface-dark/70 border border-slate-200 dark:border-slate-800 rounded-xl p-4"><p class="text-[11px] uppercase tracking-wide text-slate-500">Avg TTFT</p><p id="statTTFT" class="text-2xl font-bold mt-1">-</p></div>
+                <div class="bg-white dark:bg-surface-dark/70 border border-slate-200 dark:border-slate-800 rounded-xl p-4"><p class="text-[11px] uppercase tracking-wide text-slate-500">Hallucination</p><p id="statHalluc" class="text-2xl font-bold text-amber-500 mt-1">-</p><p id="statHallucSub" class="text-xs text-slate-500 mt-1"></p></div>
+                <div class="bg-white dark:bg-surface-dark/70 border border-slate-200 dark:border-slate-800 rounded-xl p-4"><p class="text-[11px] uppercase tracking-wide text-slate-500">Total Tokens</p><p id="statTokens" class="text-2xl font-bold mt-1">-</p><p id="statTokensSub" class="text-xs text-slate-500 mt-1"></p></div>
+            </div>
+
+            <div class="grid grid-cols-1 xl:grid-cols-3 gap-4">
+                <div class="xl:col-span-2 bg-white dark:bg-surface-dark/70 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+                    <div class="flex items-center justify-between mb-3">
+                        <h3 class="text-sm font-semibold">Latency Timeline</h3>
+                        <span class="text-xs text-slate-500 dark:text-slate-400">Total vs TTFT</span>
+                    </div>
+                    <div class="h-64"><canvas id="latencyChart" class="w-full h-full"></canvas></div>
+                </div>
+                <div class="bg-white dark:bg-surface-dark/70 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+                    <h3 class="text-sm font-semibold mb-3">Model Breakdown</h3>
+                    <div class="overflow-auto">
+                        <table class="w-full text-left text-sm" id="modelTable">
+                            <thead>
+                                <tr class="text-xs text-slate-500 border-b border-slate-200 dark:border-slate-700">
+                                    <th class="py-2 pr-2">Model</th>
+                                    <th class="py-2 pr-2">Calls</th>
+                                    <th class="py-2 pr-2">Latency</th>
+                                    <th class="py-2">Errors</th>
+                                </tr>
+                            </thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <div class="bg-white dark:bg-surface-dark/70 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+                <div class="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+                    <h3 class="text-sm font-semibold">Recent LLM Calls</h3>
+                    <span id="obsCount" class="text-xs text-slate-500 dark:text-slate-400"></span>
+                </div>
+                <div class="overflow-auto max-h-[520px]">
+                    <table class="w-full text-left text-sm">
+                        <thead class="sticky top-0 bg-slate-50 dark:bg-slate-900/90 backdrop-blur border-b border-slate-200 dark:border-slate-700">
+                            <tr class="text-xs uppercase tracking-wide text-slate-500">
+                                <th class="py-2 px-3">Time</th>
+                                <th class="py-2 px-3">Agent</th>
+                                <th class="py-2 px-3">Model</th>
+                                <th class="py-2 px-3">Status</th>
+                                <th class="py-2 px-3">Latency</th>
+                                <th class="py-2 px-3">TTFT</th>
+                                <th class="py-2 px-3">Tokens</th>
+                                <th class="py-2 px-3">Halluc.</th>
+                                <th class="py-2 px-3">Prompt</th>
+                                <th class="py-2 px-3"></th>
+                            </tr>
+                        </thead>
+                        <tbody id="obsTableBody"></tbody>
+                    </table>
+                    <div id="obsEmpty" class="py-16 px-5 text-center text-slate-500 dark:text-slate-400" style="display:none;">
+                        <h3 class="text-lg font-semibold text-slate-900 dark:text-slate-100 mb-1">No observations yet</h3>
+                        <p>Make a voice call to start recording LLM metrics.</p>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </main>
+</div>
+
+<div class="modal-overlay hidden" id="detailModal">
+    <div class="modal">
+        <div class="modal-header">
+            <h3 class="text-base font-semibold">LLM Call Detail</h3>
+            <button class="modal-close" onclick="closeModal()">&times;</button>
+        </div>
+        <div class="modal-body" id="detailBody"></div>
+    </div>
+</div>
+
+<script>
+const API = '';
+let allObservations = [];
+let latencyChartInstance = null;
+
+// -- Agents dropdown --
+async function loadAgents() {
+    try {
+        const res = await fetch(API + '/agents');
+        const agents = await res.json();
+        const sel = document.getElementById('agentFilter');
+        agents.forEach(a => {
+            const opt = document.createElement('option');
+            opt.value = a.id;
+            opt.textContent = a.name || a.id;
+            sel.appendChild(opt);
+        });
+    } catch (e) { console.error('Failed to load agents', e); }
+}
+
+// -- Stats --
+async function loadStats() {
+    const agentId = document.getElementById('agentFilter').value;
+    const qs = agentId ? `?agent_id=${agentId}` : '';
+    try {
+        const res = await fetch(API + '/api/observability/stats' + qs);
+        const s = await res.json();
+        document.getElementById('statTotal').textContent = s.total || 0;
+
+        const successRate = s.total > 0 ? ((s.successes / s.total) * 100).toFixed(1) : '-';
+        document.getElementById('statSuccess').textContent = s.total > 0 ? successRate + '%' : '-';
+        document.getElementById('statSuccessSub').textContent = s.total > 0 ? `${s.successes} ok / ${s.errors} err` : '';
+
+        document.getElementById('statLatency').textContent = s.avg_latency_ms ? Math.round(s.avg_latency_ms) + 'ms' : '-';
+        document.getElementById('statLatencySub').textContent = s.min_latency_ms && s.max_latency_ms
+            ? `min ${Math.round(s.min_latency_ms)}ms · max ${Math.round(s.max_latency_ms)}ms` : '';
+
+        document.getElementById('statTTFT').textContent = s.avg_ttft_ms ? Math.round(s.avg_ttft_ms) + 'ms' : '-';
+
+        const hallucRate = s.total > 0 && s.high_hallucination_count != null
+            ? ((s.high_hallucination_count / s.total) * 100).toFixed(1) + '%' : '-';
+        document.getElementById('statHalluc').textContent = hallucRate;
+        document.getElementById('statHallucSub').textContent = s.high_hallucination_count
+            ? `${s.high_hallucination_count} flagged` : '';
+
+        const totalTok = (s.total_input_tokens || 0) + (s.total_output_tokens || 0);
+        document.getElementById('statTokens').textContent = totalTok > 1000 ? (totalTok / 1000).toFixed(1) + 'k' : totalTok;
+        document.getElementById('statTokensSub').textContent = `in: ${s.total_input_tokens || 0} · out: ${s.total_output_tokens || 0}`;
+    } catch (e) { console.error('Stats load error', e); }
+}
+
+// -- Latency chart --
+async function loadTimeseries() {
+    const agentId = document.getElementById('agentFilter').value;
+    const qs = agentId ? `?agent_id=${agentId}` : '';
+    try {
+        const res = await fetch(API + '/api/observability/timeseries' + qs);
+        const data = await res.json();
+        renderLatencyChart(data.reverse());
+    } catch (e) { console.error('Timeseries load error', e); }
+}
+
+function renderLatencyChart(data) {
+    const canvas = document.getElementById('latencyChart');
+    const ctx = canvas.getContext('2d');
+    const wrap = canvas.parentElement;
+    canvas.width = wrap.clientWidth;
+    canvas.height = wrap.clientHeight;
+    const W = canvas.width, H = canvas.height;
+    const pad = { top: 20, right: 20, bottom: 30, left: 50 };
+
+    ctx.clearRect(0, 0, W, H);
+
+    if (!data.length) {
+        ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--text3').trim() || '#94a3b8';
+        ctx.font = '14px Inter, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('No data yet', W / 2, H / 2);
+        return;
+    }
+
+    const latencies = data.map(d => d.total_latency_ms || 0);
+    const ttfts = data.map(d => d.ttft_ms || 0);
+    const maxVal = Math.max(...latencies, ...ttfts, 100);
+    const plotW = W - pad.left - pad.right;
+    const plotH = H - pad.top - pad.bottom;
+
+    // Grid
+    const cs = getComputedStyle(document.documentElement);
+    ctx.strokeStyle = cs.getPropertyValue('--chart-grid').trim() || '#e2e8f0';
+    ctx.lineWidth = 1;
+    for (let i = 0; i <= 4; i++) {
+        const y = pad.top + (plotH / 4) * i;
+        ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(W - pad.right, y); ctx.stroke();
+        ctx.fillStyle = cs.getPropertyValue('--chart-text').trim() || '#94a3b8'; ctx.font = '10px Inter, sans-serif'; ctx.textAlign = 'right';
+        ctx.fillText(Math.round(maxVal - (maxVal / 4) * i) + 'ms', pad.left - 6, y + 4);
+    }
+
+    // Plot total latency
+    function plotLine(values, color) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        values.forEach((v, i) => {
+            const x = pad.left + (i / (values.length - 1 || 1)) * plotW;
+            const y = pad.top + plotH - (v / maxVal) * plotH;
+            i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+
+        // Dots for errors
+        data.forEach((d, i) => {
+            if (d.status === 'error') {
+                const x = pad.left + (i / (values.length - 1 || 1)) * plotW;
+                const y = pad.top + plotH - (values[i] / maxVal) * plotH;
+                ctx.fillStyle = cs.getPropertyValue('--red').trim() || '#ef4444';
+                ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2); ctx.fill();
+            }
+        });
+    }
+
+    const primaryColor = cs.getPropertyValue('--primary').trim() || '#6366f1';
+    const greenColor = cs.getPropertyValue('--green').trim() || '#10b981';
+    const labelColor = cs.getPropertyValue('--chart-label').trim() || '#0f172a';
+
+    plotLine(latencies, primaryColor);
+    plotLine(ttfts, greenColor);
+
+    // Legend
+    ctx.font = '11px Inter, sans-serif';
+    ctx.fillStyle = primaryColor; ctx.fillRect(W - pad.right - 140, pad.top, 10, 10);
+    ctx.fillStyle = labelColor; ctx.textAlign = 'left'; ctx.fillText('Total Latency', W - pad.right - 125, pad.top + 9);
+    ctx.fillStyle = greenColor; ctx.fillRect(W - pad.right - 140, pad.top + 16, 10, 10);
+    ctx.fillStyle = labelColor; ctx.fillText('TTFT', W - pad.right - 125, pad.top + 25);
+}
+
+// -- Model breakdown --
+async function loadModels() {
+    const agentId = document.getElementById('agentFilter').value;
+    const qs = agentId ? `?agent_id=${agentId}` : '';
+    try {
+        const res = await fetch(API + '/api/observability/models' + qs);
+        const models = await res.json();
+        const tbody = document.querySelector('#modelTable tbody');
+        tbody.innerHTML = models.map(m => `
+            <tr class="border-b border-slate-200 dark:border-slate-800">
+                <td class="py-2 pr-2"><strong>${m.model || '?'}</strong></td>
+                <td class="py-2 pr-2">${m.count}</td>
+                <td class="py-2 pr-2">${m.avg_latency_ms ? Math.round(m.avg_latency_ms) + 'ms' : '-'}</td>
+                <td class="py-2">${m.errors > 0 ? `<span class="badge badge-error">${m.errors}</span>` : '0'}</td>
+            </tr>
+        `).join('');
+    } catch (e) { console.error('Models load error', e); }
+}
+
+// -- Observations table --
+async function loadObservations() {
+    const agentId = document.getElementById('agentFilter').value;
+    const status = document.getElementById('statusFilter').value;
+    let qs = new URLSearchParams();
+    if (agentId) qs.set('agent_id', agentId);
+    if (status) qs.set('status', status);
+    qs.set('limit', '200');
+    try {
+        const res = await fetch(API + '/api/observability/observations?' + qs.toString());
+        allObservations = await res.json();
+        renderObservations();
+    } catch (e) { console.error('Observations load error', e); }
+}
+
+function renderObservations() {
+    const tbody = document.getElementById('obsTableBody');
+    const empty = document.getElementById('obsEmpty');
+    const countEl = document.getElementById('obsCount');
+
+    if (!allObservations.length) {
+        tbody.innerHTML = '';
+        empty.style.display = 'block';
+        countEl.textContent = '';
+        return;
+    }
+
+    empty.style.display = 'none';
+    countEl.textContent = `${allObservations.length} records`;
+
+    tbody.innerHTML = allObservations.map((obs, idx) => {
+        const time = obs.created_at ? new Date(obs.created_at + 'Z').toLocaleString() : '-';
+        const statusBadge = obs.status === 'success'
+            ? '<span class="badge badge-success">OK</span>'
+            : '<span class="badge badge-error">ERR</span>';
+        const latency = obs.total_latency_ms ? Math.round(obs.total_latency_ms) + 'ms' : '-';
+        const ttft = obs.ttft_ms ? Math.round(obs.ttft_ms) + 'ms' : '-';
+        const tokIn = obs.input_tokens || 0;
+        const tokOut = obs.output_tokens || 0;
+        const tokens = (tokIn || tokOut) ? `${tokIn}/${tokOut}` : '-';
+
+        let hallucHtml = '-';
+        if (obs.hallucination_score != null) {
+            const score = obs.hallucination_score;
+            const color = score > 0.7 ? '#ef4444' : score > 0.4 ? '#f59e0b' : '#10b981';
+            hallucHtml = `<div class="halluc-bar"><div class="halluc-bar-fill" style="width:${score*100}%;background:${color}"></div></div>${(score*100).toFixed(0)}%`;
+        }
+
+        const prompt = obs.prompt ? obs.prompt.substring(0, 60) + (obs.prompt.length > 60 ? '…' : '') : '-';
+
+        return `<tr onclick="showDetail(${idx})" class="cursor-pointer border-b border-slate-100 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-900/40">
+            <td class="px-3 py-2 text-xs whitespace-nowrap">${time}</td>
+            <td class="px-3 py-2">${obs.agent_name || obs.agent_id || '-'}</td>
+            <td class="px-3 py-2"><code class="text-xs px-2 py-1 rounded bg-slate-100 dark:bg-slate-800">${obs.model || '?'}</code></td>
+            <td class="px-3 py-2">${statusBadge}</td>
+            <td class="px-3 py-2">${latency}</td>
+            <td class="px-3 py-2">${ttft}</td>
+            <td class="px-3 py-2">${tokens}</td>
+            <td class="px-3 py-2">${hallucHtml}</td>
+            <td class="px-3 py-2 text-xs text-slate-500" title="${(obs.prompt||'').replace(/"/g,'&quot;')}">${prompt}</td>
+            <td class="px-3 py-2"><button class="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-600 text-xs" onclick="event.stopPropagation();showDetail(${idx})">View</button></td>
+        </tr>`;
+    }).join('');
+}
+
+// -- Detail modal --
+function showDetail(idx) {
+    const obs = allObservations[idx];
+    if (!obs) return;
+    const body = document.getElementById('detailBody');
+
+    const statusBadge = obs.status === 'success'
+        ? '<span class="badge badge-success">Success</span>'
+        : '<span class="badge badge-error">Error</span>';
+
+    let hallucSection = '';
+    if (obs.hallucination_score != null) {
+        const score = obs.hallucination_score;
+        const color = score > 0.7 ? 'var(--red)' : score > 0.4 ? 'var(--yellow)' : 'var(--green)';
+        const label = score > 0.7 ? 'HIGH RISK' : score > 0.4 ? 'MODERATE' : 'LOW';
+        hallucSection = `
+            <div class="detail-row">
+                <div class="dl">Hallucination Score</div>
+                <div class="dv">
+                    <div class="halluc-bar" style="width:120px"><div class="halluc-bar-fill" style="width:${score*100}%;background:${color}"></div></div>
+                    <strong style="color:${color}">${(score*100).toFixed(1)}% — ${label}</strong>
+                </div>
+            </div>`;
+        if (obs.hallucination_reason) {
+            hallucSection += `<div class="detail-row"><div class="dl">Hallucination Reason</div><div class="dv">${obs.hallucination_reason}</div></div>`;
+        }
+    }
+
+    body.innerHTML = `
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:18px">
+            <div class="detail-row"><div class="dl">Status</div><div class="dv">${statusBadge}</div></div>
+            <div class="detail-row"><div class="dl">Time</div><div class="dv">${obs.created_at ? new Date(obs.created_at + 'Z').toLocaleString() : '-'}</div></div>
+            <div class="detail-row"><div class="dl">Agent</div><div class="dv">${obs.agent_name || '-'} <span style="color:#94a3b8">(${obs.agent_id || '-'})</span></div></div>
+            <div class="detail-row"><div class="dl">Model / Provider</div><div class="dv"><code>${obs.model || '?'}</code> via ${obs.provider || '?'}</div></div>
+            <div class="detail-row"><div class="dl">Room</div><div class="dv">${obs.room_name || '-'}</div></div>
+            <div class="detail-row"><div class="dl">Sequence</div><div class="dv">#${obs.sequence_id || '-'}</div></div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:14px;margin-bottom:18px">
+            <div class="detail-row"><div class="dl">Total Latency</div><div class="dv"><strong>${obs.total_latency_ms ? Math.round(obs.total_latency_ms) + 'ms' : '-'}</strong></div></div>
+            <div class="detail-row"><div class="dl">TTFT</div><div class="dv"><strong>${obs.ttft_ms ? Math.round(obs.ttft_ms) + 'ms' : '-'}</strong></div></div>
+            <div class="detail-row"><div class="dl">Input Tokens</div><div class="dv">${obs.input_tokens || '-'}</div></div>
+            <div class="detail-row"><div class="dl">Output Tokens</div><div class="dv">${obs.output_tokens || '-'}</div></div>
+        </div>
+        ${hallucSection}
+        ${obs.error_message ? `<div class="detail-row"><div class="dl">Error</div><pre style="color:#ef4444">${obs.error_message}</pre></div>` : ''}
+        <div class="detail-row"><div class="dl">User Prompt</div><pre>${obs.prompt || '(none)'}</pre></div>
+        <div class="detail-row"><div class="dl">LLM Completion</div><pre>${obs.completion || '(none)'}</pre></div>
+    `;
+    document.getElementById('detailModal').classList.remove('hidden');
+}
+
+function closeModal() {
+    document.getElementById('detailModal').classList.add('hidden');
+}
+
+document.getElementById('detailModal').addEventListener('click', function(e) {
+    if (e.target === this) closeModal();
+});
+
+// -- Clear observations --
+async function clearObservations() {
+    const agentId = document.getElementById('agentFilter').value;
+    const scope = agentId ? 'observations for this agent' : 'ALL observations';
+    if (!confirm(`Are you sure you want to delete ${scope}? This cannot be undone.`)) return;
+    try {
+        const qs = agentId ? `?agent_id=${agentId}` : '';
+        await fetch(API + '/api/observability/observations' + qs, { method: 'DELETE' });
+        await refreshAll();
+    } catch (e) { console.error('Clear error', e); alert('Failed to clear observations'); }
+}
+
+// -- Refresh all --
+async function refreshAll() {
+    await Promise.all([loadStats(), loadTimeseries(), loadModels(), loadObservations()]);
+}
+
+// -- Init --
+document.getElementById('agentFilter').addEventListener('change', refreshAll);
+document.getElementById('statusFilter').addEventListener('change', loadObservations);
+
+(async () => {
+    await loadAgents();
+    await refreshAll();
+    setInterval(refreshAll, 15000);
+
+    window.addEventListener('themechange', () => { setTimeout(loadTimeseries, 50); });
+})();
+</script>
+</body>
+</html>

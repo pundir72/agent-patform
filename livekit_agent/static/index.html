@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Hireagent</title>
+    <script>
+        // Check if user is authenticated
+        const token = localStorage.getItem('hireagent_token');
+        if (token) {
+            // Authenticated: go to dashboard
+            window.location.href = '/dashboard';
+        } else {
+            // Not authenticated: go to login
+            window.location.href = '/login';
+        }
+    </script>
+</head>
+<body>
+    <p>Redirecting...</p>
+</body>
+</html>

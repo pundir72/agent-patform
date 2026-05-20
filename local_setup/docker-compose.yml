@@ -1,0 +1,89 @@
+services:
+
+  # ─── Redis ───────────────────────────────────────────────────────
+  redis:
+    image: redis:latest
+    ports:
+      - "6381:6379"
+    volumes:
+      - redis-data:/data
+    command: redis-server --appendonly yes
+    restart: unless-stopped
+
+  # ─── Self-Hosted LiveKit Server ─────────────────────────────────
+  livekit-server:
+    image: livekit/livekit-server:latest
+    ports:
+      - "7880:7880"          # HTTP/WebSocket
+      - "7881:7881"          # HTTP API
+      - "50000-50050:50000-50050/udp"  # WebRTC media
+    volumes:
+      - ./livekit.yaml:/etc/livekit.yaml
+    command:
+      - --config
+      - /etc/livekit.yaml
+      - --bind
+      - 0.0.0.0
+    restart: unless-stopped
+
+  # ─── LiveKit SIP Service ────────────────────────────────────────
+  livekit-sip:
+    image: livekit/sip:latest
+    ports:
+      - "5060:5060/udp"      # SIP signaling
+      - "20000-20100:20000-20100/udp"  # RTP media
+    environment:
+      SIP_CONFIG_BODY: |
+        api_key: APIdjMBfNc4tqkb
+        api_secret: nyLofFU217FuTghJ95umPyeGlxfUCezGO6vgBHTaESmA
+        ws_url: ws://livekit-server:7880
+        redis:
+          address: redis:6379
+        external_ip: 72.61.173.149
+        rtp_port:
+          start: 20000
+          end: 20100
+        logging:
+          level: debug
+    depends_on:
+      - livekit-server
+      - redis
+    restart: unless-stopped
+
+  # ─── PostgreSQL + pgvector (Knowledge Base) ─────────────────────
+  voiceai_pgvector:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: voiceai
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: voiceai
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgvector-data:/var/lib/postgresql/data
+    restart: unless-stopped
+
+  # ─── Voice AI Platform (agent worker + token server) ────────────
+  bolna:
+    build:
+      context: ../livekit_agent
+      dockerfile: Dockerfile
+    ports:
+      - "5050:5001"
+    depends_on:
+      - livekit-server
+      - redis
+      - voiceai_pgvector
+    env_file:
+      - .env
+    volumes:
+      - bolna-data:/data
+      - recordings:/tmp/recordings
+      - ../tempFiles:/app/tempFiles:ro
+      - ../scripts:/app/scripts:ro
+
+volumes:
+  bolna-data:
+  recordings:
+  redis-data:
+  pgvector-data:

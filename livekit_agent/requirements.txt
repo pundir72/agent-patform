@@ -1,0 +1,49 @@
+livekit-agents>=1.0.0
+livekit-api>=1.0.0
+
+# LLM providers
+livekit-plugins-openai>=1.0.0
+livekit-plugins-anthropic>=1.0.0
+livekit-plugins-google>=1.0.0
+
+# TTS providers
+livekit-plugins-elevenlabs>=1.0.0
+livekit-plugins-cartesia>=1.0.0
+
+# STT providers
+livekit-plugins-deepgram>=1.0.0
+livekit-plugins-assemblyai>=1.0.0
+
+# VAD
+livekit-plugins-silero>=1.0.0
+
+# Semantic end-of-turn detection (multilingual). Replaces pure VAD silence
+# heuristics so natural pauses inside an utterance don't finalise the turn
+# and trigger a spurious "are you still there?" reprompt.
+livekit-plugins-turn-detector>=1.0.0
+
+# Server
+fastapi>=0.115.0
+uvicorn>=0.34.0
+python-dotenv>=1.0.0
+httpx>=0.27.0
+
+# Auth
+PyJWT>=2.8.0
+bcrypt>=4.1.0
+
+# Telephony
+plivo>=4.50.0
+websockets>=12.0
+
+# Audio DSP
+numpy>=1.26.0
+scipy>=1.12.0
+
+# Indian-accent TTS (Google Translate TTS, no API key required)
+gtts>=2.5.0
+
+
+psycopg2-binary
+pypdf
+python-multipart

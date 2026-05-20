@@ -1,0 +1,684 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Customers — Hireagent</title>
+    <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/static/theme.css">
+    <script src="/static/theme.js"></script>
+    <script>
+        tailwind.config = {
+            darkMode: "class",
+            theme: {
+                extend: {
+                    colors: {
+                        primary: "#6366f1",
+                    },
+                    fontFamily: {
+                        sans: ["Inter", "sans-serif"],
+                        display: ["Inter", "sans-serif"],
+                    },
+                },
+            },
+        };
+    </script>
+    <style>
+        .app { display: flex; height: 100vh; }
+
+        /* Sidebar */
+        .sidebar { width: 300px; background: var(--bg2); border-right: 1px solid var(--border); display: flex; flex-direction: column; flex-shrink: 0; }
+        .sidebar-header { padding: 16px; border-bottom: 1px solid var(--border); }
+        .sidebar-header h1 { font-size: 17px; font-weight: 700; color: var(--primary); margin-bottom: 10px; }
+        .sidebar-header .nav-links { display: flex; gap: 6px; margin-bottom: 10px; }
+        .sidebar-header .nav-links a { flex: 1; text-align: center; font-size: 12px; font-weight: 600; color: var(--primary); text-decoration: none; padding: 6px; border: 1.5px solid var(--border); border-radius: 8px; }
+        .sidebar-header .nav-links a:hover { background: var(--primary-light); }
+        .search-input { width: 100%; padding: 8px 12px; border: 1.5px solid var(--border); border-radius: var(--radius-sm); font-size: 13px; background: var(--bg); outline: none; }
+        .search-input:focus { border-color: var(--primary); }
+        .btn { display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: var(--radius-sm); font-size: 13px; font-weight: 600; cursor: pointer; border: none; transition: all .15s; }
+        .btn-primary { background: var(--primary); color: #fff; }
+        .btn-primary:hover { background: var(--primary-hover); }
+        .btn-outline { background: none; border: 1.5px solid var(--border); color: var(--text); }
+        .btn-outline:hover { border-color: var(--primary); color: var(--primary); }
+        .btn-sm { padding: 4px 10px; font-size: 12px; }
+        .btn-danger { background: var(--red-light); color: var(--red); border: 1px solid var(--red-light); }
+        .btn-danger:hover { opacity: 0.85; }
+        .btn-full { width: 100%; justify-content: center; }
+
+        .customer-list { flex: 1; overflow-y: auto; padding: 8px; }
+        .customer-item { padding: 10px 12px; border-radius: var(--radius-sm); cursor: pointer; margin-bottom: 4px; transition: all .15s; border: 1.5px solid transparent; }
+        .customer-item:hover { background: var(--primary-light); }
+        .customer-item.active { background: var(--primary-light); border-color: var(--primary); }
+        .customer-item .name { font-size: 14px; font-weight: 600; margin-bottom: 3px; }
+        .customer-item .meta { font-size: 12px; color: var(--text2); }
+        .badge { display: inline-block; padding: 2px 8px; border-radius: 20px; font-size: 11px; font-weight: 600; }
+        .badge-phone { background: var(--green-light); color: var(--green); }
+        .badge-email { background: var(--blue-light); color: var(--blue); }
+
+        /* Main panel */
+        .main { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+        .main-empty { display: flex; align-items: center; justify-content: center; height: 100%; color: var(--text2); font-size: 15px; }
+
+        /* Customer detail */
+        .detail-header { padding: 16px 20px; border-bottom: 1px solid var(--border); background: var(--bg2); display: flex; justify-content: space-between; align-items: center; }
+        .detail-header .info h2 { font-size: 18px; font-weight: 700; margin-bottom: 4px; }
+        .detail-header .info .badges { display: flex; gap: 6px; }
+        .detail-header .actions { display: flex; gap: 6px; }
+        .conv-list { flex: 1; overflow-y: auto; padding: 16px 20px; }
+        .conv-card { background: var(--bg2); border: 1.5px solid var(--border); border-radius: var(--radius); padding: 14px 16px; margin-bottom: 10px; cursor: pointer; transition: all .15s; }
+        .conv-card:hover { border-color: var(--primary); box-shadow: var(--shadow-sm); }
+        .conv-card .agent-name { font-size: 14px; font-weight: 600; color: var(--primary); }
+        .conv-card .preview { font-size: 13px; color: var(--text2); margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .conv-card .time { font-size: 11px; color: var(--text2); margin-top: 4px; }
+
+        /* Chat view */
+        .chat-header { padding: 12px 20px; border-bottom: 1px solid var(--border); background: var(--bg2); display: flex; align-items: center; gap: 12px; }
+        .chat-header .back-btn { background: none; border: none; font-size: 18px; cursor: pointer; color: var(--text2); padding: 4px; }
+        .chat-header .back-btn:hover { color: var(--primary); }
+        .chat-header .chat-title { font-size: 15px; font-weight: 600; }
+        .chat-messages { flex: 1; overflow-y: auto; padding: 16px 20px; display: flex; flex-direction: column; gap: 8px; }
+        .msg { max-width: 75%; padding: 10px 14px; border-radius: 16px; font-size: 14px; line-height: 1.5; word-wrap: break-word; white-space: pre-wrap; }
+        .msg.user { align-self: flex-end; background: var(--primary); color: #fff; border-bottom-right-radius: 4px; }
+        .msg.assistant { align-self: flex-start; background: var(--bg2); border: 1px solid var(--border); border-bottom-left-radius: 4px; }
+        .msg.call-block { align-self: stretch; max-width: 100%; background: var(--bg3); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 14px; cursor: pointer; }
+        .msg.call-block .call-header { font-size: 13px; font-weight: 600; color: var(--text2); display: flex; align-items: center; gap: 6px; }
+        .msg.call-block .call-transcript { display: none; margin-top: 8px; font-size: 13px; }
+        .msg.call-block .call-transcript.expanded { display: block; }
+        .msg.call-block .call-transcript .entry { margin-bottom: 4px; }
+        .msg.call-block .call-transcript .entry .role { font-weight: 600; text-transform: capitalize; }
+        .msg-time { font-size: 10px; color: var(--text2); margin-top: 2px; }
+        .msg-time.right { text-align: right; }
+        .chat-input-bar { padding: 12px 20px; border-top: 1px solid var(--border); background: var(--bg2); display: flex; gap: 8px; }
+        .chat-input-bar input { flex: 1; padding: 10px 14px; border: 1.5px solid var(--border); border-radius: 24px; font-size: 14px; outline: none; background: var(--bg); }
+        .chat-input-bar input:focus { border-color: var(--primary); }
+        .chat-input-bar button { padding: 10px 20px; border-radius: 24px; background: var(--primary); color: #fff; border: none; font-size: 14px; font-weight: 600; cursor: pointer; }
+        .chat-input-bar button:hover { background: var(--primary-hover); }
+        .chat-input-bar button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+        /* Modal */
+        .modal-overlay { position: fixed; inset: 0; background: var(--overlay); backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center; z-index: 1000; }
+        .modal { background: var(--bg2); border-radius: var(--radius-lg); padding: 24px; width: 400px; max-width: 90vw; box-shadow: var(--shadow); }
+        .modal h3 { font-size: 16px; font-weight: 700; margin-bottom: 16px; }
+        .modal label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 4px; color: var(--text2); }
+        .modal input { width: 100%; padding: 8px 12px; border: 1.5px solid var(--border); border-radius: var(--radius-sm); font-size: 13px; margin-bottom: 12px; outline: none; }
+        .modal input:focus { border-color: var(--primary); }
+        .modal .modal-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 4px; }
+
+        .agent-picker { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+        .agent-chip { padding: 6px 12px; border-radius: 20px; border: 1.5px solid var(--border); font-size: 12px; font-weight: 600; cursor: pointer; background: var(--bg); }
+        .agent-chip:hover { border-color: var(--primary); }
+        .agent-chip.selected { background: var(--primary); color: #fff; border-color: var(--primary); }
+
+        .streaming-dot { display: inline-block; width: 6px; height: 6px; background: var(--primary); border-radius: 50%; animation: pulse 1s infinite; margin-left: 4px; vertical-align: middle; }
+        @keyframes pulse { 0%,100% { opacity: .3; } 50% { opacity: 1; } }
+
+        /* Platform source badges */
+        .platform-badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 10px; font-size: 11px; font-weight: 600; margin-bottom: 3px; }
+        .platform-slack { background: rgba(74,21,75,0.12); color: #7c3085; }
+        .platform-teams { background: rgba(98,100,167,0.12); color: #7b7dc9; }
+        .platform-discord { background: rgba(88,101,242,0.12); color: #7289da; }
+        .platform-gchat { background: rgba(0,131,45,0.12); color: var(--green); }
+        .platform-telegram { background: rgba(44,165,224,0.12); color: #2ca5e0; }
+        .platform-github { background: var(--primary-light); color: var(--text2); }
+        .platform-linear { background: rgba(94,106,210,0.12); color: #818cf8; }
+    </style>
+</head>
+<body>
+<div class="app" id="app"></div>
+
+<script>
+const API = '';
+let token = localStorage.getItem('hireagent_token');
+let currentUser = null;
+let customers = [];
+let selectedCustomer = null;
+let conversations = [];
+let selectedConversation = null;
+let messages = [];
+let agents = [];
+let isStreaming = false;
+let searchTimeout = null;
+
+function esc(s) { const d = document.createElement('div'); d.textContent = s||''; return d.innerHTML; }
+function getAuthHeaders() { return { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' }; }
+
+async function checkAuth() {
+    if (!token) { window.location.href = '/login'; return false; }
+    try {
+        const r = await fetch(API + '/auth/me', { headers: getAuthHeaders() });
+        if (!r.ok) throw new Error();
+        currentUser = await r.json();
+        return true;
+    } catch { localStorage.removeItem('hireagent_token'); window.location.href = '/login'; return false; }
+}
+
+function dashboardLogout() {
+    localStorage.removeItem('hireagent_token');
+    localStorage.removeItem('hireagent_user');
+    token = null;
+    window.location.href = '/login';
+}
+
+async function loadAgents() {
+    try {
+        const r = await fetch(API + '/agents', { headers: getAuthHeaders() });
+        if (r.ok) agents = await r.json();
+    } catch {}
+}
+
+async function loadCustomers(query) {
+    try {
+        const url = query ? API + '/api/customers?q=' + encodeURIComponent(query) : API + '/api/customers';
+        const r = await fetch(url, { headers: getAuthHeaders() });
+        if (r.ok) customers = await r.json();
+    } catch {}
+    render();
+}
+
+async function loadConversations(customerId) {
+    try {
+        const r = await fetch(API + '/api/conversations?customer_id=' + customerId, { headers: getAuthHeaders() });
+        if (r.ok) conversations = await r.json();
+    } catch {}
+}
+
+async function loadMessages(convId) {
+    try {
+        const r = await fetch(API + '/api/conversations/' + convId + '/messages', { headers: getAuthHeaders() });
+        if (r.ok) messages = await r.json();
+    } catch {}
+}
+
+function selectCustomer(id) {
+    selectedCustomer = customers.find(c => c.id === id) || null;
+    selectedConversation = null;
+    messages = [];
+    if (selectedCustomer) {
+        loadConversations(selectedCustomer.id).then(render);
+    }
+    render();
+}
+
+async function selectConversation(id) {
+    selectedConversation = conversations.find(c => c.id === id) || null;
+    if (selectedConversation) {
+        await loadMessages(id);
+    }
+    render();
+    scrollChat();
+}
+
+function backToDetail() {
+    selectedConversation = null;
+    messages = [];
+    render();
+}
+
+function scrollChat() {
+    requestAnimationFrame(() => {
+        const el = document.getElementById('chat-messages');
+        if (el) el.scrollTop = el.scrollHeight;
+    });
+}
+
+function formatTime(iso) {
+    if (!iso) return '';
+    const d = new Date(iso + (iso.endsWith('Z') ? '' : 'Z'));
+    return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+function onSearch(e) {
+    clearTimeout(searchTimeout);
+    searchTimeout = setTimeout(() => loadCustomers(e.target.value), 300);
+}
+
+// ---- New Customer Modal ----
+function showNewCustomerModal() {
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    overlay.innerHTML = `
+        <div class="modal">
+            <h3>New Customer</h3>
+            <label>Phone</label><input id="nc-phone" placeholder="+1234567890">
+            <label>Email</label><input id="nc-email" placeholder="email@example.com">
+            <label>Name</label><input id="nc-name" placeholder="Customer name">
+            <div class="modal-actions">
+                <button class="btn btn-outline" onclick="this.closest('.modal-overlay').remove()">Cancel</button>
+                <button class="btn btn-primary" onclick="createCustomer()">Create</button>
+            </div>
+        </div>`;
+    document.body.appendChild(overlay);
+    overlay.addEventListener('click', e => { if (e.target === overlay) overlay.remove(); });
+}
+
+async function createCustomer() {
+    const phone = document.getElementById('nc-phone').value.trim();
+    const email = document.getElementById('nc-email').value.trim();
+    const name = document.getElementById('nc-name').value.trim();
+    if (!phone && !email) return alert('Phone or email required');
+    try {
+        const r = await fetch(API + '/api/customers', {
+            method: 'POST', headers: getAuthHeaders(),
+            body: JSON.stringify({ phone: phone || null, email: email || null, name: name || null }),
+        });
+        if (r.ok) {
+            document.querySelector('.modal-overlay')?.remove();
+            await loadCustomers();
+        }
+    } catch {}
+}
+
+async function deleteCustomer(id) {
+    if (!confirm('Delete this customer?')) return;
+    try {
+        await fetch(API + '/api/customers/' + id, { method: 'DELETE', headers: getAuthHeaders() });
+        selectedCustomer = null; selectedConversation = null;
+        await loadCustomers();
+    } catch {}
+}
+
+// ---- Edit Customer Modal ----
+function showEditModal() {
+    if (!selectedCustomer) return;
+    const c = selectedCustomer;
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    overlay.innerHTML = `
+        <div class="modal">
+            <h3>Edit Customer</h3>
+            <label>Phone</label><input id="ec-phone" value="${esc(c.phone||'')}">
+            <label>Email</label><input id="ec-email" value="${esc(c.email||'')}">
+            <label>Name</label><input id="ec-name" value="${esc(c.name||'')}">
+            <div class="modal-actions">
+                <button class="btn btn-outline" onclick="this.closest('.modal-overlay').remove()">Cancel</button>
+                <button class="btn btn-primary" onclick="updateCustomer()">Save</button>
+            </div>
+        </div>`;
+    document.body.appendChild(overlay);
+    overlay.addEventListener('click', e => { if (e.target === overlay) overlay.remove(); });
+}
+
+async function updateCustomer() {
+    const data = {
+        phone: document.getElementById('ec-phone').value.trim() || null,
+        email: document.getElementById('ec-email').value.trim() || null,
+        name: document.getElementById('ec-name').value.trim() || null,
+    };
+    try {
+        const r = await fetch(API + '/api/customers/' + selectedCustomer.id, {
+            method: 'PUT', headers: getAuthHeaders(), body: JSON.stringify(data),
+        });
+        if (r.ok) {
+            selectedCustomer = await r.json();
+            document.querySelector('.modal-overlay')?.remove();
+            await loadCustomers();
+        }
+    } catch {}
+}
+
+// ---- Start new conversation ----
+function showNewConvModal() {
+    if (!selectedCustomer || !agents.length) return;
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    overlay.innerHTML = `
+        <div class="modal">
+            <h3>Start Conversation</h3>
+            <label>Select Agent</label>
+            <div class="agent-picker">
+                ${agents.map(a => `<div class="agent-chip" data-id="${a.id}" onclick="pickAgent(this)">${esc(a.name)}</div>`).join('')}
+            </div>
+            <div class="modal-actions">
+                <button class="btn btn-outline" onclick="this.closest('.modal-overlay').remove()">Cancel</button>
+                <button class="btn btn-primary" id="start-conv-btn" onclick="startConv()">Start</button>
+            </div>
+        </div>`;
+    document.body.appendChild(overlay);
+    overlay.addEventListener('click', e => { if (e.target === overlay) overlay.remove(); });
+}
+
+let pickedAgentId = null;
+function pickAgent(el) {
+    document.querySelectorAll('.agent-chip').forEach(c => c.classList.remove('selected'));
+    el.classList.add('selected');
+    pickedAgentId = el.dataset.id;
+}
+
+async function startConv() {
+    if (!pickedAgentId || !selectedCustomer) return;
+    try {
+        const r = await fetch(API + '/api/conversations/start', {
+            method: 'POST', headers: getAuthHeaders(),
+            body: JSON.stringify({ customer_id: selectedCustomer.id, agent_id: pickedAgentId }),
+        });
+        if (r.ok) {
+            const conv = await r.json();
+            document.querySelector('.modal-overlay')?.remove();
+            await loadConversations(selectedCustomer.id);
+            await selectConversation(conv.id);
+        }
+    } catch {}
+}
+
+// ---- Send chat message with SSE streaming ----
+async function sendMessage() {
+    if (isStreaming || !selectedConversation) return;
+    const input = document.getElementById('chat-input');
+    const text = input.value.trim();
+    if (!text) return;
+    input.value = '';
+
+    // Add user message to UI immediately
+    messages.push({ role: 'user', content: text, source: 'chat', created_at: new Date().toISOString() });
+    render();
+    scrollChat();
+
+    // Add placeholder assistant bubble
+    const assistantMsg = { role: 'assistant', content: '', source: 'chat', created_at: new Date().toISOString(), _streaming: true };
+    messages.push(assistantMsg);
+    render();
+    scrollChat();
+
+    isStreaming = true;
+    updateSendButton();
+
+    try {
+        const r = await fetch(API + '/api/conversations/' + selectedConversation.id + '/chat', {
+            method: 'POST', headers: getAuthHeaders(),
+            body: JSON.stringify({ message: text, agent_id: selectedConversation.agent_id }),
+        });
+
+        const reader = r.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split('\n');
+            buffer = lines.pop();
+            for (const line of lines) {
+                if (!line.startsWith('data: ')) continue;
+                try {
+                    const data = JSON.parse(line.slice(6));
+                    if (data.type === 'delta') {
+                        assistantMsg.content += data.content;
+                        const bubble = document.getElementById('streaming-bubble');
+                        if (bubble) bubble.textContent = assistantMsg.content;
+                        scrollChat();
+                    } else if (data.type === 'done') {
+                        assistantMsg.content = data.content;
+                        assistantMsg._streaming = false;
+                    } else if (data.type === 'error') {
+                        assistantMsg.content = 'Error: ' + data.content;
+                        assistantMsg._streaming = false;
+                    }
+                } catch {}
+            }
+        }
+    } catch (e) {
+        assistantMsg.content = 'Error: ' + e.message;
+    }
+
+    assistantMsg._streaming = false;
+    isStreaming = false;
+    render();
+    scrollChat();
+}
+
+function updateSendButton() {
+    const btn = document.getElementById('send-btn');
+    if (btn) btn.disabled = isStreaming;
+}
+
+function handleInputKey(e) {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); }
+}
+
+const PLATFORM_SOURCES = new Set(['slack', 'teams', 'discord', 'gchat', 'telegram', 'github', 'linear']);
+const PLATFORM_LABELS = { slack: 'Slack', teams: 'Teams', discord: 'Discord', gchat: 'Google Chat', telegram: 'Telegram', github: 'GitHub', linear: 'Linear' };
+const PLATFORM_ICONS = { slack: '💬', teams: '🟣', discord: '🎮', gchat: '💬', telegram: '✈️', github: '🐙', linear: '🔷' };
+
+function platformBadge(source) {
+    if (!source || !PLATFORM_SOURCES.has(source)) return '';
+    const label = PLATFORM_LABELS[source] || source;
+    const icon = PLATFORM_ICONS[source] || '💬';
+    return `<div class="platform-badge platform-${source}">${icon} ${label}</div>`;
+}
+
+// ---- Group messages by call_id for phone call blocks ----
+function groupMessages(msgs) {
+    const groups = [];
+    let currentCallId = null;
+    let callGroup = null;
+
+    for (const m of msgs) {
+        if (m.source && m.source !== 'chat' && !PLATFORM_SOURCES.has(m.source) && m.call_id) {
+            if (m.call_id !== currentCallId) {
+                if (callGroup) groups.push(callGroup);
+                currentCallId = m.call_id;
+                callGroup = { type: 'call', call_id: m.call_id, source: m.source, entries: [], created_at: m.created_at };
+            }
+            callGroup.entries.push(m);
+        } else {
+            if (callGroup) { groups.push(callGroup); callGroup = null; currentCallId = null; }
+            groups.push({ type: 'chat', ...m });
+        }
+    }
+    if (callGroup) groups.push(callGroup);
+    return groups;
+}
+
+function toggleTranscript(el) {
+    const t = el.querySelector('.call-transcript');
+    if (t) t.classList.toggle('expanded');
+}
+
+// ---- Render ----
+function render() {
+    const app = document.getElementById('app');
+    const user = currentUser?.user || currentUser || {};
+    app.innerHTML = `
+        <div class="h-screen w-screen flex bg-[#f8f9fb] dark:bg-[#0f1117] text-slate-900 dark:text-slate-100 overflow-hidden">
+            <aside class="w-64 bg-[#f1f3f6] dark:bg-[#11121d] border-r border-slate-200 dark:border-slate-800 h-full flex flex-col shrink-0">
+                <div class="p-6 flex items-center gap-3 border-b border-slate-200/50 dark:border-slate-800">
+                    <div class="h-10 w-10 rounded-xl bg-gradient-to-tr from-primary to-indigo-400 flex items-center justify-center text-white shadow-sm shadow-primary/30">
+                        <span class="material-symbols-outlined text-2xl">graphic_eq</span>
+                    </div>
+                    <div>
+                        <h1 class="text-slate-900 dark:text-white text-base font-bold leading-tight">Hireagent</h1>
+                        <p class="text-slate-500 dark:text-slate-400 text-xs">Admin Panel</p>
+                    </div>
+                </div>
+                <nav class="px-3 py-4 flex flex-col gap-1">
+                    <a href="/dashboard" class="flex items-center gap-3 px-4 py-2.5 rounded-xl transition-colors group text-slate-600 dark:text-slate-400 hover:bg-white dark:hover:bg-slate-800/50 hover:text-slate-900 dark:hover:text-white">
+                        <span class="material-symbols-outlined text-[20px]">smart_toy</span><span class="text-sm font-medium">Agents</span>
+                    </a>
+                    <a href="/dashboard" class="flex items-center gap-3 px-4 py-2.5 rounded-xl transition-colors group text-slate-600 dark:text-slate-400 hover:bg-white dark:hover:bg-slate-800/50 hover:text-slate-900 dark:hover:text-white">
+                        <span class="material-symbols-outlined text-[20px]">call</span><span class="text-sm font-medium">Call History</span>
+                    </a>
+                    <a href="/observability" class="flex items-center gap-3 px-4 py-2.5 rounded-xl transition-colors group text-slate-600 dark:text-slate-400 hover:bg-white dark:hover:bg-slate-800/50 hover:text-slate-900 dark:hover:text-white">
+                        <span class="material-symbols-outlined text-[20px]">visibility</span><span class="text-sm font-medium">Observability</span>
+                    </a>
+                    <a href="/customers" class="flex items-center gap-3 px-4 py-2.5 rounded-xl transition-colors group bg-white dark:bg-slate-800 text-primary shadow-sm ring-1 ring-slate-200/50 dark:ring-slate-700">
+                        <span class="material-symbols-outlined text-[20px]">group</span><span class="text-sm font-medium">Customers</span>
+                    </a>
+                    <a href="/analysis" class="flex items-center gap-3 px-4 py-2.5 rounded-xl transition-colors group text-slate-600 dark:text-slate-400 hover:bg-white dark:hover:bg-slate-800/50 hover:text-slate-900 dark:hover:text-white">
+                        <span class="material-symbols-outlined text-[20px]">analytics</span><span class="text-sm font-medium">Analysis</span>
+                    </a>
+                </nav>
+                <div class="p-4 border-t border-slate-200 dark:border-slate-800">
+                    <div class="flex items-center justify-between">
+                        <div class="flex items-center gap-3 min-w-0">
+                            <div class="h-9 w-9 rounded-full bg-primary/10 flex items-center justify-center text-primary shrink-0">
+                                <span class="material-symbols-outlined text-lg">person</span>
+                            </div>
+                            <div class="min-w-0">
+                                <p class="text-sm font-medium text-slate-900 dark:text-white truncate">${esc(user.name || 'User')}</p>
+                                <p class="text-xs text-slate-500 dark:text-slate-400 truncate">${esc(user.email || '')}</p>
+                            </div>
+                        </div>
+                        <button onclick="dashboardLogout()" class="p-2 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10 transition-colors" title="Sign out">
+                            <span class="material-symbols-outlined text-lg">logout</span>
+                        </button>
+                    </div>
+                </div>
+            </aside>
+
+            <div class="flex-1 min-w-0 flex flex-col">
+                <header class="h-16 border-b border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-[#111122]/90 backdrop-blur flex items-center justify-between px-4 md:px-6 shrink-0">
+                    <div>
+                        <h2 class="text-lg font-bold">Customers</h2>
+                        <p class="text-xs text-slate-500 dark:text-slate-400">CRM and conversation intelligence</p>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <button class="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-sm hover:bg-slate-100 dark:hover:bg-slate-800" onclick="showNewCustomerModal()">
+                            <span class="material-symbols-outlined text-base">person_add</span>
+                            New Customer
+                        </button>
+                        <button class="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-sm hover:bg-slate-100 dark:hover:bg-slate-800" onclick="dashboardLogout()">
+                            <span class="material-symbols-outlined text-base">logout</span>
+                            Sign Out
+                        </button>
+                    </div>
+                </header>
+
+                <div class="flex-1 flex overflow-hidden">
+                    <div class="w-full md:w-80 lg:w-[22rem] border-r border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-[#16172e]/60 flex flex-col shrink-0">
+                        <div class="p-4 border-b border-slate-200 dark:border-slate-800">
+                            <div class="relative">
+                                <span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-lg">search</span>
+                                <input class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0f1022] py-2.5 pl-10 pr-3 text-sm focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none" placeholder="Search customers..." oninput="onSearch(event)">
+                            </div>
+                        </div>
+                        <div class="flex-1 overflow-y-auto p-2">
+                            ${customers.map(c => `
+                                <button class="w-full text-left p-3 mb-1 rounded-xl border transition-colors ${selectedCustomer?.id===c.id ? 'bg-indigo-500/10 border-indigo-500/30' : 'bg-transparent border-transparent hover:bg-slate-100 dark:hover:bg-slate-800/70'}" onclick="selectCustomer('${c.id}')">
+                                    <div class="text-sm font-semibold">${esc(c.name || 'Unknown')}</div>
+                                    <div class="text-xs text-slate-500 dark:text-slate-400 mt-1 flex flex-wrap gap-1">
+                                        ${c.phone ? `<span class="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-500">${esc(c.phone)}</span>` : ''}
+                                        ${c.email ? `<span class="px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-500">${esc(c.email)}</span>` : ''}
+                                    </div>
+                                </button>
+                            `).join('')}
+                            ${customers.length === 0 ? '<div class="p-8 text-center text-sm text-slate-500 dark:text-slate-400">No customers yet</div>' : ''}
+                        </div>
+                    </div>
+
+                    <div class="flex-1 min-w-0 bg-white dark:bg-[#111122]">
+                        ${!selectedCustomer ? '<div class="h-full flex items-center justify-center text-slate-500 dark:text-slate-400">Select a customer to view conversations</div>' :
+                          selectedConversation ? renderChat() : renderDetail()}
+                    </div>
+                </div>
+            </div>
+        </div>`;
+}
+
+function renderDetail() {
+    const c = selectedCustomer;
+    return `
+        <div class="h-full flex flex-col">
+            <div class="px-5 md:px-6 py-5 border-b border-slate-200 dark:border-slate-800">
+                <div class="flex flex-wrap gap-4 justify-between items-start">
+                    <div>
+                        <h2 class="text-xl font-bold">${esc(c.name || 'Unknown')}</h2>
+                        <div class="mt-2 flex flex-wrap gap-2 text-xs">
+                            ${c.phone ? `<span class="px-2 py-1 rounded-full bg-emerald-500/15 text-emerald-500">${esc(c.phone)}</span>` : ''}
+                            ${c.email ? `<span class="px-2 py-1 rounded-full bg-blue-500/15 text-blue-500">${esc(c.email)}</span>` : ''}
+                        </div>
+                    </div>
+                    <div class="flex gap-2">
+                        <button class="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-sm hover:bg-slate-100 dark:hover:bg-slate-800" onclick="showEditModal()">
+                            <span class="material-symbols-outlined text-base">edit</span>
+                            Edit
+                        </button>
+                        <button class="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-red-500/40 text-red-500 text-sm hover:bg-red-500/10" onclick="deleteCustomer('${c.id}')">
+                            <span class="material-symbols-outlined text-base">delete</span>
+                            Delete
+                        </button>
+                    </div>
+                </div>
+            </div>
+            <div class="flex-1 overflow-y-auto p-5 md:p-6 bg-slate-50/70 dark:bg-[#0f1022]/40">
+                <div class="flex items-center justify-between mb-4">
+                    <h3 class="text-sm font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">Conversation History</h3>
+                    <button class="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-600 text-white text-sm" onclick="showNewConvModal()">
+                        <span class="material-symbols-outlined text-base">chat_add_on</span>
+                        New Chat
+                    </button>
+                </div>
+                <div class="space-y-3">
+                    ${conversations.map(cv => {
+                        const agent = agents.find(a => a.id === cv.agent_id);
+                        return `<button class="w-full text-left bg-white dark:bg-[#171930] border border-slate-200 dark:border-slate-800 rounded-xl p-4 hover:border-indigo-500/40 transition-colors" onclick="selectConversation('${cv.id}')">
+                            <div class="text-sm font-semibold text-indigo-500">${esc(agent?.name || cv.agent_id)}</div>
+                            <div class="text-sm mt-1 text-slate-600 dark:text-slate-300">${esc(cv.last_message_preview || 'No messages yet')}</div>
+                            <div class="text-xs mt-2 text-slate-500 dark:text-slate-400">${formatTime(cv.updated_at)}</div>
+                        </button>`;
+                    }).join('')}
+                    ${conversations.length === 0 ? '<div class="text-center text-sm text-slate-500 dark:text-slate-400 py-10">No conversations yet. Start one with an agent.</div>' : ''}
+                </div>
+            </div>
+        </div>`;
+}
+
+function renderChat() {
+    const agent = agents.find(a => a.id === selectedConversation.agent_id);
+    const grouped = groupMessages(messages);
+    return `
+        <div class="h-full flex flex-col">
+            <div class="px-5 md:px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center gap-3 bg-white dark:bg-[#111122]">
+                <button class="inline-flex items-center justify-center h-9 w-9 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800" onclick="backToDetail()">
+                    <span class="material-symbols-outlined text-base">arrow_back</span>
+                </button>
+                <div>
+                    <div class="font-semibold">Chat with ${esc(agent?.name || selectedConversation.agent_id)}</div>
+                    <div class="text-xs text-slate-500 dark:text-slate-400">Live conversation timeline</div>
+                </div>
+            </div>
+            <div class="flex-1 overflow-y-auto px-5 md:px-6 py-4 space-y-3 bg-slate-50/70 dark:bg-[#0f1022]/40" id="chat-messages">
+                ${grouped.map(g => {
+                    if (g.type === 'call') {
+                        const sourceLabel = g.source === 'plivo' ? 'Plivo Call' : 'IVR Call';
+                        return `<div class="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#171930] p-3 cursor-pointer" onclick="toggleTranscript(this)">
+                            <div class="text-xs font-semibold text-slate-500 dark:text-slate-400 flex items-center gap-1">
+                                <span class="material-symbols-outlined text-sm">call</span>${sourceLabel} - ${g.entries.length} messages
+                                <span class="ml-auto">${formatTime(g.created_at)}</span>
+                            </div>
+                            <div class="call-transcript mt-2 text-sm">
+                                ${g.entries.map(e => `<div class="entry py-1"><span class="font-semibold">${esc(e.role)}:</span> ${esc(e.content)}</div>`).join('')}
+                            </div>
+                        </div>`;
+                    }
+                    const isUser = g.role === 'user';
+                    const bubbleId = g._streaming ? ' id="streaming-bubble"' : '';
+                    const badge = isUser && PLATFORM_SOURCES.has(g.source) ? platformBadge(g.source) : '';
+                    return `<div class="${isUser ? 'text-right' : ''}">
+                        ${badge}
+                        <div class="inline-block max-w-[78%] px-4 py-2.5 rounded-2xl text-sm leading-relaxed ${isUser ? 'bg-indigo-500 text-white rounded-br-md' : 'bg-white dark:bg-[#171930] border border-slate-200 dark:border-slate-700 rounded-bl-md'}"${bubbleId}>
+                            ${esc(g.content)}${g._streaming ? '<span class="streaming-dot"></span>' : ''}
+                        </div>
+                        <div class="text-[11px] text-slate-500 mt-1">${formatTime(g.created_at)}</div>
+                    </div>`;
+                }).join('')}
+            </div>
+            <div class="px-5 md:px-6 py-4 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111122] flex gap-2">
+                <input id="chat-input" class="flex-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0f1022] px-4 py-2.5 text-sm outline-none focus:ring-2 focus:ring-indigo-500/40" placeholder="Type a message..." onkeydown="handleInputKey(event)" ${isStreaming ? 'disabled' : ''}>
+                <button id="send-btn" class="px-5 py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-600 text-white text-sm font-medium disabled:opacity-50" onclick="sendMessage()" ${isStreaming ? 'disabled' : ''}>Send</button>
+            </div>
+        </div>`;
+}
+
+// ---- Init ----
+async function init() {
+    if (!await checkAuth()) return;
+    await loadAgents();
+    await loadCustomers();
+}
+init();
+</script>
+</body>
+</html>
