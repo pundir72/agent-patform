@@ -2678,7 +2678,8 @@ async def my_agent(ctx: agents.JobContext):
                 runtime_turn = analyze_turn(text_for_flags, current_language=current_language)
                 
                 # BUG FIX #3: Language lock enforcement at infrastructure level
-                # Check if language lock is enabled (default: True for production stability)
+                # Check if language lock is enabled (default: True to maintain consistent language)
+                # Set to False in agent config to allow dynamic language switching
                 language_lock_enabled = config.get("language_lock_enabled", True)
                 
                 # Detect explicit language switch requests
@@ -2762,6 +2763,16 @@ async def my_agent(ctx: agents.JobContext):
                         runtime_state.missing_fields(),
                         runtime_turn.normalized_text[:120],
                     )
+                    
+                    # CRITICAL FIX: Handle room confirmation when user approves or rejects
+                    if runtime_state.current_state == "CONFIRMING_ROOM":
+                        from runtime_policy import confirm_room
+                        if runtime_turn.intent == "approve":
+                            confirm_room(runtime_state, confirmed=True)
+                            logger.info("[RoomConfirmation] Room confirmed and moved to collected_fields")
+                        elif runtime_turn.intent == "reject":
+                            confirm_room(runtime_state, confirmed=False)
+                            logger.info("[RoomConfirmation] Room rejected, asking again")
 
                 transcript_log.append({"role": "user", "text": ev.transcript,
                                         "timestamp": datetime.now(timezone.utc).isoformat()})

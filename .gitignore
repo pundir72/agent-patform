@@ -226,3 +226,6 @@ JsonData
 .env
 PRODUCTION_PLATFORM_ROADMAP.md
 tempFiles
+*.md
+*.txt
+!README.md
