@@ -625,7 +625,17 @@ def _word_match_score(query_words: list[str], normalized_value: str) -> int:
 
 
 def _find_index_mention(text: str, index: dict[str, dict]) -> tuple[str, dict] | None:
-    """Find the longest indexed entity mentioned inside a larger utterance."""
+    """
+    Find the longest indexed entity mentioned inside a larger utterance.
+    
+    CRITICAL FIX: Use word boundary matching to prevent false substring matches.
+    Examples:
+    - "ICU" should NOT match within "MICU"
+    - "not" should NOT match "Not Met With Patient"
+    - "MICU005" should match exactly
+    
+    This is a DYNAMIC solution that works for ANY KB data (rooms, services, products, etc.)
+    """
     normalized = normalize_text(text)
     compact = normalized.replace(" ", "")
     repaired_normalized = normalize_text(_repair_stt_code_artifacts(text))
@@ -634,7 +644,7 @@ def _find_index_mention(text: str, index: dict[str, dict]) -> tuple[str, dict] |
     if not normalized:
         return None
 
-    # FIX: Common stopwords that should never match as service names
+    # CRITICAL: Stopwords that should never match as standalone entity names
     _STOPWORDS = {
         "not", "for", "the", "and", "but", "with", "from", "into", "that", "this",
         "have", "has", "had", "was", "were", "been", "are", "can", "will", "would",
@@ -647,20 +657,55 @@ def _find_index_mention(text: str, index: dict[str, dict]) -> tuple[str, dict] |
             continue
         compact_key = key.replace(" ", "")
         
-        # FIX: Skip short keys AND common stopwords to prevent false matches
-        # "not" in "GDA required for patient MRI" should NOT match "Not Met With Patient"
-        if len(compact_key) < 3 or key.lower() in _STOPWORDS:
+        # Skip very short keys
+        if len(compact_key) < 3:
             continue
-        key_words = key.split()
-        if required_acronyms and not all(a in key_words for a in required_acronyms):
+        
+        key_lower = key.lower()
+        key_words = key_lower.split()
+        
+        # Skip if entire key is a single stopword
+        if len(key_words) == 1 and key_lower in _STOPWORDS:
             continue
-        if (
-            key in normalized
-            or compact_key in compact
-            or key in repaired_normalized
-            or compact_key in repaired_compact
-        ):
-            return key, index[key]
+        
+        # Skip multi-word keys starting with stopwords unless full phrase matches
+        if len(key_words) > 1 and key_words[0] in _STOPWORDS:
+            pattern = r'\b' + re.escape(key) + r'\b'
+            if re.search(pattern, normalized, re.IGNORECASE):
+                return key, index[key]
+            if re.search(pattern, repaired_normalized, re.IGNORECASE):
+                return key, index[key]
+            continue
+        
+        # Acronym matching: if key has acronyms, they must be in query
+        key_acronyms = _query_acronyms(key)
+        if key_acronyms:
+            if not all(a in required_acronyms for a in key_acronyms):
+                continue
+        
+        # CRITICAL FIX: Use word boundary matching for ALL keys
+        # This prevents "ICU" from matching within "MICU"
+        
+        # For multi-word phrases, use word boundary on the entire phrase
+        if " " in key:
+            pattern = r'\b' + re.escape(key) + r'\b'
+            if re.search(pattern, normalized, re.IGNORECASE):
+                return key, index[key]
+            if re.search(pattern, repaired_normalized, re.IGNORECASE):
+                return key, index[key]
+        else:
+            # For single words/codes, check word boundaries
+            pattern = r'\b' + re.escape(key) + r'\b'
+            if re.search(pattern, normalized, re.IGNORECASE):
+                return key, index[key]
+            if re.search(pattern, repaired_normalized, re.IGNORECASE):
+                return key, index[key]
+            
+            # ALSO check compact versions for alphanumeric codes (e.g., "MICU005", "HDU004")
+            # But ONLY if the key contains digits (to avoid false matches on pure text)
+            if re.search(r'\d', compact_key):
+                if compact_key in compact or compact_key in repaired_compact:
+                    return key, index[key]
 
     for variant in _generate_query_variants(text):
         result = index.get(variant)
