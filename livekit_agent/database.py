@@ -87,6 +87,7 @@ def init_db():
             id TEXT PRIMARY KEY,
             agent_id TEXT NOT NULL,
             data TEXT NOT NULL,
+            cost_data TEXT,
             created_at TEXT DEFAULT (datetime('now'))
         );
 
@@ -499,6 +500,7 @@ def init_db():
     _ensure_column("campaigns", "no_answer_contacts", "INTEGER DEFAULT 0")
     _ensure_column("tool_executions", "attempts", "INTEGER NOT NULL DEFAULT 1")
     _ensure_column("tool_executions", "next_retry_at", "TEXT")
+    _ensure_column("call_history", "cost_data", "TEXT")
     _ensure_agent_versions_table()
     _ensure_kb_lookup_events_table()
 
@@ -1010,11 +1012,11 @@ def get_org_descendant_ids(root_user_id: str) -> list[str]:
 
 # ─── Call History ─────────────────────────────────────────────────
 
-def save_call(call_id: str, agent_id: str, data: dict):
+def save_call(call_id: str, agent_id: str, data: dict, cost_data: dict | None = None):
     conn = get_connection()
     conn.execute(
-        "INSERT INTO call_history (id, agent_id, data) VALUES (?, ?, ?)",
-        (call_id, agent_id, json.dumps(data, default=str)),
+        "INSERT INTO call_history (id, agent_id, data, cost_data) VALUES (?, ?, ?, ?)",
+        (call_id, agent_id, json.dumps(data, default=str), json.dumps(cost_data) if cost_data else None),
     )
     conn.commit()
 
@@ -1022,13 +1024,15 @@ def save_call(call_id: str, agent_id: str, data: dict):
 def get_calls_for_agent(agent_id: str, limit: int = 20) -> list[dict]:
     conn = get_connection()
     rows = conn.execute(
-        "SELECT id, data FROM call_history WHERE agent_id = ? ORDER BY created_at DESC LIMIT ?",
+        "SELECT id, data, cost_data FROM call_history WHERE agent_id = ? ORDER BY created_at DESC LIMIT ?",
         (agent_id, limit),
     ).fetchall()
     result = []
     for row in rows:
         call = json.loads(row["data"])
         call["call_id"] = row["id"]
+        if row["cost_data"]:
+            call["cost_data"] = json.loads(row["cost_data"])
         result.append(call)
     return result
 
@@ -1036,33 +1040,53 @@ def get_calls_for_agent(agent_id: str, limit: int = 20) -> list[dict]:
 def get_all_calls(limit: int = 50) -> list[dict]:
     conn = get_connection()
     rows = conn.execute(
-        "SELECT id, data FROM call_history ORDER BY created_at DESC LIMIT ?",
+        "SELECT id, data, cost_data FROM call_history ORDER BY created_at DESC LIMIT ?",
         (limit,),
     ).fetchall()
     result = []
     for row in rows:
         call = json.loads(row["data"])
         call["call_id"] = row["id"]
+        if row["cost_data"]:
+            call["cost_data"] = json.loads(row["cost_data"])
         result.append(call)
     return result
 
 
 def get_call(call_id: str) -> dict | None:
     conn = get_connection()
-    row = conn.execute("SELECT id, data FROM call_history WHERE id = ?", (call_id,)).fetchone()
+    row = conn.execute("SELECT id, data, cost_data FROM call_history WHERE id = ?", (call_id,)).fetchone()
     if row:
         call = json.loads(row["data"])
         call["call_id"] = row["id"]
+        if row["cost_data"]:
+            call["cost_data"] = json.loads(row["cost_data"])
         return call
     return None
 
 
-def save_call_update(call_id: str, data: dict):
-    """Update an existing call record's data."""
+def save_call_update(call_id: str, data: dict, cost_data: dict | None = None):
+    """Update an existing call record's data and optionally cost data."""
+    conn = get_connection()
+    if cost_data is not None:
+        conn.execute(
+            "UPDATE call_history SET data = ?, cost_data = ? WHERE id = ?",
+            (json.dumps(data, default=str), json.dumps(cost_data), call_id),
+        )
+    else:
+        conn.execute(
+            "UPDATE call_history SET data = ? WHERE id = ?",
+            (json.dumps(data, default=str), call_id),
+        )
+    conn.commit()
+
+
+def update_call_cost(call_id: str, cost_data: dict):
+    """Update only the cost data for a call."""
     conn = get_connection()
     conn.execute(
-        "UPDATE call_history SET data = ? WHERE id = ?",
-        (json.dumps(data, default=str), call_id),
+        "UPDATE call_history SET cost_data = ? WHERE id = ?",
+        (json.dumps(cost_data), call_id),
     )
     conn.commit()
 

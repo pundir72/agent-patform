@@ -26,6 +26,7 @@ import knowledge_base
 from llm_observer import SessionObserver
 from runtime_policy import ConversationState, analyze_turn, apply_kb_match
 from tool_registry import check_tool_execution, make_tool_spec, mark_tool_executed
+import pricing_config
 
 _CAMPAIGN_VAR_RE = re.compile(r"\(([_a-zA-Z][_a-zA-Z0-9]*)\)|\{([_a-zA-Z][_a-zA-Z0-9]*)\}")
 
@@ -2326,6 +2327,21 @@ async def run_post_call_analytics(config: dict, room_name: str, transcript: list
     analytics = config.get("analytics")
     call_end = datetime.now(timezone.utc)
     duration_seconds = int((call_end - call_start).total_seconds())
+    
+    # Capture end balances and calculate costs
+    cost_data = None
+    try:
+        cost_tracker = pricing_config.get_call_tracker(room_name)
+        if cost_tracker:
+            await cost_tracker.capture_end_balances(duration_seconds)
+            cost_data = cost_tracker.calculate_costs()
+            pricing_config.end_call_tracking(room_name)
+            logger.info(f"[CostTracking] Call {room_name} cost: ₹{cost_data.get('total_inr', 0)}")
+        else:
+            logger.warning(f"[CostTracking] No tracker found for call {room_name}")
+    except Exception as e:
+        logger.error(f"[CostTracking] Failed to calculate costs: {e}")
+    
     MIN_ANALYSIS_DURATION = 10
     skip_analysis = duration_seconds < MIN_ANALYSIS_DURATION
     transcript_text = "\n".join(f"{e.get('role','?')}: {e.get('text','')}" for e in transcript)
@@ -2389,8 +2405,8 @@ async def run_post_call_analytics(config: dict, room_name: str, transcript: list
     call_id = str(uuid.uuid4())[:12]
     agent_id = config.get("id", "")
     try:
-        database.save_call(call_id, agent_id, call_record)
-        logger.info(f"[Analytics] Call record {call_id} stored for room {room_name}")
+        database.save_call(call_id, agent_id, call_record, cost_data)
+        logger.info(f"[Analytics] Call record {call_id} stored for room {room_name} with cost data")
     except Exception as e:
         logger.error(f"[Analytics] Failed to store call record: {e}")
 
@@ -2588,6 +2604,14 @@ async def my_agent(ctx: agents.JobContext):
 
     call_start = datetime.now(timezone.utc)
     transcript_log = []
+    
+    # Initialize cost tracking
+    cost_tracker = pricing_config.start_call_tracking(room_name)
+    try:
+        await cost_tracker.capture_start_balances()
+        logger.info(f"[CostTracking] Started tracking for call {room_name}")
+    except Exception as e:
+        logger.error(f"[CostTracking] Failed to capture start balances: {e}")
 
     RECORDINGS_DIR = "/tmp/recordings"
     os.makedirs(RECORDINGS_DIR, exist_ok=True)

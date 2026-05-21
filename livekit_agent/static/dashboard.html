@@ -2386,6 +2386,7 @@
                 ${settingsModal ? renderSettingsModal() : ''}
                 ${callModal ? renderCallModal() : ''}
                 ${bolnaImportModal ? renderBolnaImportModal() : ''}
+                ${costBreakdownModal ? renderCostBreakdownModal() : ''}
             `;
         }
 
@@ -2414,6 +2415,7 @@
                                     <th style="padding:10px 12px;color:var(--text2);font-size:11px;text-transform:uppercase;letter-spacing:0.5px;">Agent</th>
                                     <th style="padding:10px 12px;color:var(--text2);font-size:11px;text-transform:uppercase;letter-spacing:0.5px;">Date & Time</th>
                                     <th style="padding:10px 12px;color:var(--text2);font-size:11px;text-transform:uppercase;letter-spacing:0.5px;">Duration</th>
+                                    <th style="padding:10px 12px;color:var(--text2);font-size:11px;text-transform:uppercase;letter-spacing:0.5px;">Cost (₹)</th>
                                     <th style="padding:10px 12px;color:var(--text2);font-size:11px;text-transform:uppercase;letter-spacing:0.5px;">Summary</th>
                                     <th style="padding:10px 12px;color:var(--text2);font-size:11px;text-transform:uppercase;letter-spacing:0.5px;">Recording</th>
                                     <th style="padding:10px 12px;color:var(--text2);font-size:11px;text-transform:uppercase;letter-spacing:0.5px;">Analysis</th>
@@ -2428,6 +2430,12 @@
                                         </td>
                                         <td style="padding:10px 12px;">${formatDate(call.call_start)}</td>
                                         <td style="padding:10px 12px;"><span class="badge badge-blue">${formatDuration(call.duration_seconds)}</span></td>
+                                        <td style="padding:10px 12px;">
+                                            ${call.cost_data && call.cost_data.total_inr
+                                                ? `<div style="font-weight:600;color:var(--green);">₹${call.cost_data.total_inr.toFixed(2)}</div>
+                                                   <div style="font-size:10px;color:var(--text2);" title="Click for breakdown" onclick="showCostBreakdown('${call.call_id}')" style="cursor:pointer;">📊 Details</div>`
+                                                : '<span style="color:var(--text2);font-size:11px;">N/A</span>'}
+                                        </td>
                                         <td style="padding:10px 12px;max-width:300px;">
                                             <div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--text2);">
                                                 ${call.summary ? esc(call.summary.substring(0, 120)) + (call.summary.length > 120 ? '...' : '') : '<span style="opacity:0.4;">No summary</span>'}
@@ -3460,6 +3468,123 @@
 
         function closeEmbedModal() { embedModal = null; render(); }
         function setEmbedTab(tab) { embedTab = tab; render(); }
+
+        // Cost breakdown modal
+        let costBreakdownModal = null;
+
+        async function showCostBreakdown(callId) {
+            const call = allCalls.find(c => c.call_id === callId);
+            if (!call || !call.cost_data) {
+                alert('Cost data not available for this call');
+                return;
+            }
+            costBreakdownModal = { call, costData: call.cost_data };
+            render();
+        }
+
+        function closeCostBreakdownModal() {
+            costBreakdownModal = null;
+            render();
+        }
+
+        function renderCostBreakdownModal() {
+            if (!costBreakdownModal) return '';
+            const { call, costData } = costBreakdownModal;
+            const breakdown = costData.breakdown || {};
+            
+            return `
+                <div class="modal-overlay" onclick="closeCostBreakdownModal()">
+                    <div class="modal" style="width:600px;max-width:90vw;" onclick="event.stopPropagation()">
+                        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px;">
+                            <h2 style="font-size:20px;font-weight:600;margin:0;">💰 Call Cost Breakdown</h2>
+                            <button onclick="closeCostBreakdownModal()" style="background:none;border:none;font-size:24px;cursor:pointer;color:var(--text2);">&times;</button>
+                        </div>
+                        
+                        <div style="background:var(--bg2);padding:16px;border-radius:8px;margin-bottom:20px;">
+                            <div style="font-size:14px;color:var(--text2);margin-bottom:8px;">Total Cost</div>
+                            <div style="font-size:32px;font-weight:700;color:var(--green);">₹${costData.total_inr.toFixed(2)}</div>
+                            <div style="font-size:12px;color:var(--text2);margin-top:4px;">
+                                $${costData.total_usd.toFixed(4)} USD (@ ₹${costData.exchange_rate}/USD)
+                            </div>
+                        </div>
+
+                        <div style="margin-bottom:16px;">
+                            <h3 style="font-size:14px;font-weight:600;margin-bottom:12px;color:var(--text2);text-transform:uppercase;letter-spacing:0.5px;">Service Breakdown</h3>
+                            
+                            ${breakdown.deepgram ? `
+                            <div style="display:flex;justify-content:space-between;padding:12px;border-bottom:1px solid var(--border);">
+                                <div>
+                                    <div style="font-weight:500;">🎤 Speech-to-Text (Deepgram)</div>
+                                    <div style="font-size:12px;color:var(--text2);margin-top:2px;">
+                                        ${breakdown.deepgram.duration_minutes ? breakdown.deepgram.duration_minutes.toFixed(2) + ' minutes' : 'N/A'}
+                                    </div>
+                                </div>
+                                <div style="text-align:right;">
+                                    <div style="font-weight:600;">₹${breakdown.deepgram.inr.toFixed(2)}</div>
+                                    <div style="font-size:11px;color:var(--text2);">$${breakdown.deepgram.usd.toFixed(4)}</div>
+                                </div>
+                            </div>
+                            ` : ''}
+
+                            ${breakdown.openai ? `
+                            <div style="display:flex;justify-content:space-between;padding:12px;border-bottom:1px solid var(--border);">
+                                <div>
+                                    <div style="font-weight:500;">🤖 LLM (OpenAI)</div>
+                                    <div style="font-size:12px;color:var(--text2);margin-top:2px;">
+                                        ${breakdown.openai.input_tokens || 0} input + ${breakdown.openai.output_tokens || 0} output tokens
+                                    </div>
+                                </div>
+                                <div style="text-align:right;">
+                                    <div style="font-weight:600;">₹${breakdown.openai.inr.toFixed(2)}</div>
+                                    <div style="font-size:11px;color:var(--text2);">$${breakdown.openai.usd.toFixed(4)}</div>
+                                </div>
+                            </div>
+                            ` : ''}
+
+                            ${breakdown.elevenlabs ? `
+                            <div style="display:flex;justify-content:space-between;padding:12px;border-bottom:1px solid var(--border);">
+                                <div>
+                                    <div style="font-weight:500;">🔊 Text-to-Speech (ElevenLabs)</div>
+                                    <div style="font-size:12px;color:var(--text2);margin-top:2px;">
+                                        ${breakdown.elevenlabs.elevenlabs_chars_used || costData.elevenlabs_chars_used || 'N/A'} characters
+                                    </div>
+                                </div>
+                                <div style="text-align:right;">
+                                    <div style="font-weight:600;">₹${breakdown.elevenlabs.inr.toFixed(2)}</div>
+                                    <div style="font-size:11px;color:var(--text2);">$${breakdown.elevenlabs.usd.toFixed(4)}</div>
+                                </div>
+                            </div>
+                            ` : ''}
+
+                            ${breakdown.vobiz_inr || costData.vobiz_inr ? `
+                            <div style="display:flex;justify-content:space-between;padding:12px;border-bottom:1px solid var(--border);">
+                                <div>
+                                    <div style="font-weight:500;">📞 Telephony (VoBiz SIP)</div>
+                                    <div style="font-size:12px;color:var(--text2);margin-top:2px;">
+                                        ${costData.vobiz_duration_minutes ? costData.vobiz_duration_minutes.toFixed(2) + ' minutes @ ₹0.45/min' : call.duration_seconds ? (call.duration_seconds / 60).toFixed(2) + ' minutes' : 'N/A'}
+                                    </div>
+                                </div>
+                                <div style="text-align:right;">
+                                    <div style="font-weight:600;">₹${(breakdown.vobiz_inr || costData.vobiz_inr || 0).toFixed(2)}</div>
+                                    <div style="font-size:11px;color:var(--text2);">VoBiz</div>
+                                </div>
+                            </div>
+                            ` : ''}
+                        </div>
+
+                        <div style="background:var(--bg2);padding:12px;border-radius:6px;margin-top:16px;">
+                            <div style="font-size:12px;color:var(--text2);">
+                                <strong>Note:</strong> Costs are calculated based on actual API usage tracked at call start and end.
+                            </div>
+                        </div>
+
+                        <div style="margin-top:20px;text-align:right;">
+                            <button class="btn btn-primary" onclick="closeCostBreakdownModal()">Close</button>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
 
         function copyEmbedCode() {
             const codeEl = document.getElementById('vai-embed-code');
