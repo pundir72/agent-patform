@@ -253,14 +253,16 @@ def apply_kb_match(state: ConversationState, kb_name: str, record: dict) -> str 
         state.update_field_after_submission(field, record)
         return field
     
-    # FIX #2: Room matches require confirmation
-    if field == "room":
-        # Store for confirmation instead of immediately accepting
+    # FIX #2: Room matches require confirmation (DISABLED for hospital bot)
+    # Hospital bot flow doesn't ask for room confirmation, so accept immediately
+    # For flows that need confirmation, this can be enabled via flow-specific config
+    if field == "room" and state.flow == "salon_appointment":
+        # Only salon appointments require room confirmation
         state.pending_room_confirmation = record
         state.current_state = "CONFIRMING_ROOM"
         return field
     
-    # Other fields (service, salon, etc.) are accepted immediately
+    # All other fields (including room for hospital bot) are accepted immediately
     state.set_field(field, record)
     return field
 
