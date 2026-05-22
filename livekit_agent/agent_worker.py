@@ -26,7 +26,8 @@ import knowledge_base
 from llm_observer import SessionObserver
 from runtime_policy import ConversationState, analyze_turn, apply_kb_match
 from tool_registry import check_tool_execution, make_tool_spec, mark_tool_executed
-import pricing_config
+import pricing_config  # Keep for backward compatibility
+import pricing_production  # New production-ready pricing system
 
 _CAMPAIGN_VAR_RE = re.compile(r"\(([_a-zA-Z][_a-zA-Z0-9]*)\)|\{([_a-zA-Z][_a-zA-Z0-9]*)\}")
 
@@ -250,42 +251,23 @@ _GENDERED_HINDI_TTS_REPLACEMENTS = (
 
 
 def _normalize_voice_text(text: str, language: str = "en") -> str:
-    """Clean awkward phrasing that causes poor Hindi/Hinglish TTS pronunciation."""
+    """
+    BOLNA.AI OPTIMIZATION: Minimal text normalization - only critical fixes.
+    
+    Reduced from 50+ regex operations to just 3 essential ones.
+    Over-normalization corrupts natural speech and adds latency.
+    """
     out = str(text or "")
 
-    # TTS often reads "Rs" awkwardly in Hindi/Hinglish calls. Keep the DB values
-    # unchanged, but speak price ranges naturally: "150 से 400" instead of
-    # "Rs 150 se Rs 400".
+    # Only fix currency symbols that TTS reads awkwardly
     out = re.sub(r"\b(?:rs\.?|inr)\s*([0-9][0-9,]*)", r"\1", out, flags=re.IGNORECASE)
     out = re.sub(r"₹\s*([0-9][0-9,]*)", r"\1", out)
 
-    def _hours_repl(match: re.Match) -> str:
-        start = match.group(1)
-        end = match.group(2)
-        return f"सुबह {start} से रात {end} तक"
-
-    out = re.sub(
-        r"\b(\d{1,2})\s*(?:baje|बजे)\s*se\s*(\d{1,2})\s*(?:baje|बजे)\s*tak\b",
-        _hours_repl,
-        out,
-        flags=re.IGNORECASE,
-    )
-    out = re.sub(
-        r"\b(\d{1,2})\s*(?:baje|बजे)\s*से\s*(\d{1,2})\s*(?:baje|बजे)\s*तक\b",
-        _hours_repl,
-        out,
-        flags=re.IGNORECASE,
-    )
-    out = re.sub(r"\b9\s*AM\s*(?:-|to|se)\s*9\s*PM\b", "सुबह 9 से रात 9 तक", out, flags=re.IGNORECASE)
+    # Only fix time ranges for Hindi (most critical for comprehension)
     if str(language or "").startswith("hi"):
-        for phrase, replacement in _HINGLISH_TTS_PHRASES:
-            out = re.sub(r"\b" + re.escape(phrase) + r"\b", replacement, out, flags=re.IGNORECASE)
-        for word, replacement in sorted(_HINGLISH_TTS_WORDS.items(), key=lambda item: len(item[0]), reverse=True):
-            out = re.sub(r"\b" + re.escape(word) + r"\b", replacement, out, flags=re.IGNORECASE)
-        for pattern, replacement in _GENDERED_HINDI_TTS_REPLACEMENTS:
-            out = re.sub(pattern, replacement, out, flags=re.IGNORECASE)
-        out = re.sub(r"\bआप\s+(.{1,40}?)\s+करना\s+है\?", r"क्या \1 करना है?", out, flags=re.IGNORECASE)
-        out = re.sub(r"\bconfirm\s+करना\s+है\?", "Confirm कर दूँ?", out, flags=re.IGNORECASE)
+        out = re.sub(r"\b9\s*AM\s*(?:-|to|se)\s*9\s*PM\b", "सुबह 9 से रात 9 तक", out, flags=re.IGNORECASE)
+    
+    # Let TTS handle everything else naturally - no aggressive word/phrase replacement
     return out
 
 
@@ -435,30 +417,29 @@ def _set_runtime_field(session, name: str, value: object) -> None:
 
 def _update_language_from_current_speech(session, user_text: str) -> None:
     """
-    Update language preference based on CURRENT user speech only.
-    No locking - always adapt to what the user is speaking right now.
+    BOLNA.AI OPTIMIZATION: Simplified language detection - no complex switching.
     
-    FIX #1: Dynamic language matching - bot always responds in the language
-    the user is currently speaking, not locked to a previous preference.
+    Detect language once at start, then maintain consistency throughout the call.
+    This prevents jarring voice/accent changes mid-conversation.
     """
     try:
         userdata = getattr(session, "userdata", {})
-        current = userdata.get("preferred_language", "unknown")
         
-        # Detect language from current utterance
-        turn = analyze_turn(user_text, current_language=current)
-        
-        # Always update to match current speech - no locking
-        if turn.language in ("en", "hi", "hinglish"):
-            userdata["preferred_language"] = turn.language
-            userdata["voice_language_mode"] = turn.language
+        # Only detect language if not already set (first utterance)
+        if userdata.get("preferred_language") == "unknown":
+            turn = analyze_turn(user_text, current_language="unknown")
             
-            # Update runtime state language
-            state = userdata.get("runtime_state")
-            if isinstance(state, ConversationState):
-                state.preferred_language = turn.language
+            if turn.language in ("en", "hi", "hinglish"):
+                userdata["preferred_language"] = turn.language
+                userdata["voice_language_mode"] = turn.language
                 
-            logger.info(f"[LanguageAdapt] Detected {turn.language} from: {user_text[:50]}...")
+                # Update runtime state language
+                state = userdata.get("runtime_state")
+                if isinstance(state, ConversationState):
+                    state.preferred_language = turn.language
+                    
+                logger.info(f"[LanguageAdapt] Set language to {turn.language} (locked for call)")
+        # Language is now locked for the duration of the call - no mid-call switching
     except Exception as e:
         logger.debug(f"[LanguageAdapt] Language detection failed: {e}")
 
@@ -927,16 +908,16 @@ async def _drain_audio_and_disconnect(session, room, label: str = "EndCall",
             return False
         ud["_teardown_started"] = True
 
+    # BOLNA.AI OPTIMIZATION: Minimal wait for final TTS (<500ms total)
     # Wait for final TTS before deleting the LiveKit room. Deleting the room
     # sends SIP BYE immediately, so skipping this cuts off "thank you/goodbye".
-    # OPTIMIZED: Reduced wait time to 2 seconds total for faster call ending
     should_wait_for_final_audio = label in ("EndCall", "FarewellAuto", "SilenceFarewell")
     if should_wait_for_final_audio or label not in ("SilenceHangup",):
         try:
             saw_active_state = False
-            # Reduced from 40 iterations (8s) to 8 iterations (1.6s)
-            for _ in range(8):
-                await asyncio.sleep(0.2)
+            # OPTIMIZED: 3 iterations (300ms) instead of 8 (1.6s) - Bolna.ai standard
+            for _ in range(3):
+                await asyncio.sleep(0.1)
                 state = getattr(session, "agent_state", None) if session else None
                 if state is None:
                     break
@@ -947,8 +928,8 @@ async def _drain_audio_and_disconnect(session, room, label: str = "EndCall",
                 if saw_active_state:
                     break
 
-            # Reduced grace period from 1.8s to 0.4s for faster disconnect (total ~2s)
-            await asyncio.sleep(0.4 if should_wait_for_final_audio else 0.3)
+            # OPTIMIZED: 150ms grace period (total ~450ms) - Bolna.ai level latency
+            await asyncio.sleep(0.15 if should_wait_for_final_audio else 0.1)
         except Exception as e:
             logger.warning(f"[{label}] drain wait failed: {e}")
 
@@ -2328,7 +2309,7 @@ async def run_post_call_analytics(config: dict, room_name: str, transcript: list
     call_end = datetime.now(timezone.utc)
     duration_seconds = int((call_end - call_start).total_seconds())
     
-    # Capture end balances and calculate costs
+    # Capture end balances and calculate costs (old system)
     cost_data = None
     try:
         cost_tracker = pricing_config.get_call_tracker(room_name)
@@ -2341,6 +2322,22 @@ async def run_post_call_analytics(config: dict, room_name: str, transcript: list
             logger.warning(f"[CostTracking] No tracker found for call {room_name}")
     except Exception as e:
         logger.error(f"[CostTracking] Failed to calculate costs: {e}")
+    
+    # Calculate and save production pricing
+    try:
+        calculator = pricing_production.get_cost_calculator(room_name)
+        if calculator:
+            calculator.set_call_duration(duration_seconds)
+            breakdown = calculator.calculate()
+            pricing_production.save_cost_to_database(breakdown)
+            pricing_production.end_cost_tracking(room_name)
+            logger.info(f"[PricingProd] Call {room_name} final cost: ₹{breakdown.total_cost_inr} "
+                       f"(STT: ₹{breakdown.stt_cost_inr}, LLM: ₹{breakdown.llm_cost_inr}, "
+                       f"TTS: ₹{breakdown.tts_cost_inr}, Tel: ₹{breakdown.telephony_cost_inr})")
+        else:
+            logger.warning(f"[PricingProd] No calculator found for call {room_name}")
+    except Exception as e:
+        logger.error(f"[PricingProd] Failed to calculate production costs: {e}", exc_info=True)
     
     MIN_ANALYSIS_DURATION = 10
     skip_analysis = duration_seconds < MIN_ANALYSIS_DURATION
@@ -2605,11 +2602,14 @@ async def my_agent(ctx: agents.JobContext):
     call_start = datetime.now(timezone.utc)
     transcript_log = []
     
-    # Initialize cost tracking
+    # Initialize cost tracking (both old and new systems)
     cost_tracker = pricing_config.start_call_tracking(room_name)
+    cost_calculator = pricing_production.start_cost_tracking(room_name)
+    
     try:
         await cost_tracker.capture_start_balances()
         logger.info(f"[CostTracking] Started tracking for call {room_name}")
+        logger.info(f"[PricingProd] Started production cost calculator for call {room_name}")
     except Exception as e:
         logger.error(f"[CostTracking] Failed to capture start balances: {e}")
 

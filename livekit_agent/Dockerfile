@@ -16,6 +16,7 @@ COPY token_server.py .
 COPY agent_worker.py .
 COPY tool_registry.py .
 COPY pricing_config.py .
+COPY pricing_production.py .
 COPY ivr_bridge.py .
 COPY llm_observer.py .
 COPY plivo_bridge.py .

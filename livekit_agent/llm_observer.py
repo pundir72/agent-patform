@@ -22,6 +22,22 @@ def _save_async(obs: dict):
             logger.info(f"[LLMObserver] Saved: model={obs.get('model')}, "
                         f"status={obs.get('status')}{lat_str}, "
                         f"in={obs.get('input_tokens')}, out={obs.get('output_tokens')}")
+            
+            # Track token usage for production pricing
+            try:
+                import pricing_production
+                room_name = obs.get('room_name')
+                input_tokens = obs.get('input_tokens')
+                output_tokens = obs.get('output_tokens')
+                
+                if room_name and input_tokens and output_tokens:
+                    calculator = pricing_production.get_cost_calculator(room_name)
+                    if calculator:
+                        calculator.add_llm_usage(input_tokens, output_tokens)
+                        logger.debug(f"[PricingProd] Tracked LLM usage: {input_tokens} in, {output_tokens} out")
+            except Exception as e:
+                logger.debug(f"[PricingProd] Failed to track LLM usage: {e}")
+                
         except Exception as e:
             logger.error(f"[LLMObserver] Failed to save observation: {e}")
     threading.Thread(target=_write, daemon=True).start()
@@ -124,10 +140,31 @@ class SessionObserver:
                     self._record_llm_metrics(m, metric_type)
                     self._metrics_received_for_turn = True
                 elif metric_type == "stt_metrics":
-                    logger.info(f"[SessionObserver] STT: duration={getattr(m, 'duration', '?')}s")
+                    duration = getattr(m, 'duration', 0)
+                    logger.info(f"[SessionObserver] STT: duration={duration}s")
+                    # Track STT usage for production pricing
+                    try:
+                        import pricing_production
+                        calculator = pricing_production.get_cost_calculator(self.room_name)
+                        if calculator and duration:
+                            calculator.add_stt_usage(duration)
+                            logger.debug(f"[PricingProd] Tracked STT usage: {duration}s")
+                    except Exception as e:
+                        logger.debug(f"[PricingProd] Failed to track STT usage: {e}")
+                        
                 elif metric_type == "tts_metrics":
-                    logger.info(f"[SessionObserver] TTS: duration={getattr(m, 'duration', '?')}s, "
-                                f"ttfb={getattr(m, 'ttfb', '?')}s")
+                    duration = getattr(m, 'duration', 0)
+                    ttfb = getattr(m, 'ttfb', 0)
+                    logger.info(f"[SessionObserver] TTS: duration={duration}s, ttfb={ttfb}s")
+                    # Track TTS usage for production pricing (audio duration in seconds)
+                    try:
+                        import pricing_production
+                        calculator = pricing_production.get_cost_calculator(self.room_name)
+                        if calculator and duration:
+                            calculator.add_tts_usage(duration)
+                            logger.debug(f"[PricingProd] Tracked TTS usage: {duration}s audio")
+                    except Exception as e:
+                        logger.debug(f"[PricingProd] Failed to track TTS usage: {e}")
                 else:
                     logger.info(f"[SessionObserver] Metrics event: type={metric_type}")
             except Exception as e:
