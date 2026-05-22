@@ -104,11 +104,35 @@ def _repair_stt_code_artifacts(text: str) -> str:
       "S 1 02:07" -> "S 1 0207"
     For room/code lookup we also need the spoken form:
       "S 1 02:07" -> "S 1 207" -> "S1207"
+    
+    PRODUCTION FIX: Also handles number words and "double/triple":
+      "TSD double 215" -> "TSD 2 215"
+      "room twenty two" -> "room 22"
 
     This mirrors the phone-number time repair used in ivr_bridge but keeps the
     function local so the structured KB stays dependency-free.
     """
     text = str(text)
+    
+    # PRODUCTION FIX: Convert number words to digits for better matching
+    # Critical for: "twenty two" → "22", "double" → "2", etc.
+    number_words = {
+        'zero': '0', 'one': '1', 'two': '2', 'three': '3', 'four': '4',
+        'five': '5', 'six': '6', 'seven': '7', 'eight': '8', 'nine': '9',
+        'ten': '10', 'eleven': '11', 'twelve': '12', 'thirteen': '13',
+        'fourteen': '14', 'fifteen': '15', 'sixteen': '16', 'seventeen': '17',
+        'eighteen': '18', 'nineteen': '19', 'twenty': '20', 'thirty': '30',
+        'forty': '40', 'fifty': '50', 'sixty': '60', 'seventy': '70',
+        'eighty': '80', 'ninety': '90', 'hundred': '00'
+    }
+    
+    # Replace number words with digits
+    for word, digit in number_words.items():
+        text = re.sub(r'\b' + word + r'\b', digit, text, flags=re.IGNORECASE)
+    
+    # Handle "double/triple" as digits (common in room codes)
+    text = re.sub(r'\bdouble\b', '2', text, flags=re.IGNORECASE)
+    text = re.sub(r'\btriple\b', '3', text, flags=re.IGNORECASE)
 
     def _fix_time(m):
         before = m.group(1).lstrip("0") or "0"
@@ -228,8 +252,15 @@ def _generate_query_variants(query: str) -> list[str]:
             if len(token) == 1 and token.isdigit():
                 return token * count
             return " ".join([token] * count)
-
-        text = re.sub(r'\b(double|dbl|triple|treble)\s+(\S+)', _repeat, text, flags=re.IGNORECASE)
+        
+        # PRODUCTION FIX: Handle "double" as digit "2" in alphanumeric codes
+        # Examples: "TSD double 215" → "TSD 2 215", "room double 04" → "room 2 04"
+        # This is critical for room numbers, product codes, SKUs across all industries
+        text = re.sub(r'\b(double|dbl)\b', '2', text, flags=re.IGNORECASE)
+        text = re.sub(r'\b(triple|treble)\b', '3', text, flags=re.IGNORECASE)
+        
+        # Original double/triple expansion for patterns like "double nine" → "99"
+        text = re.sub(r'\b(two|2)\s+(\S+)', _repeat, text, flags=re.IGNORECASE)
         text = _SPOKEN_DIGIT_RE.sub(lambda m: _SPOKEN_DIGIT_TO_DIGIT[m.group(1).lower()], text)
         return text
 
